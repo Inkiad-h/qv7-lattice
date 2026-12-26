@@ -22,11 +22,16 @@ function At($pattern) {
   if (-not $l) { return $false }
   Press-Line $l; $true
 }
+$asked = 0
 function Wait-For($pattern, $most) {
   $end = $clock.Elapsed.TotalSeconds + $most
   while ($clock.Elapsed.TotalSeconds -lt $end) {
     Start-Sleep 2
-    if (At "\[Button\] '&?No'") { continue }   # It asks to send data to its maker.
+    if (Parts | Where-Object { $_ -match "\[Button\] '&?No'" }) {   # It asks to send data to its maker.
+      $script:asked++; Save-Screen "q-$asked"
+      Say "asked: $((Parts | Where-Object { $_ -match '\[(Static|#32770)\]' }) -join ' / ')"
+      $null = At "\[Button\] '&?No'"; continue
+    }
     if (Parts | Where-Object { $_ -match $pattern }) { return $true }
   }
   $false
@@ -45,7 +50,16 @@ foreach ($name in $Names.Split('|')) {
     $less = $typed.Substring(0, $typed.LastIndexOf(' '))
     [Windows.Forms.SendKeys]::SendWait("{BACKSPACE $($typed.Length - $less.Length)}"); $typed = $less; Start-Sleep 3
   }
-  Start-Sleep 2; $n++; $chosen += [int]$found; Save-Screen "a-chosen$n"
+  Start-Sleep 2
+  # Another app with a longer name can stand above it.
+  $boxes = @(Parts | Where-Object { $_ -match '\[TAppListVirtualCheckBox\]' } | Sort-Object { $null = $_ -match ',(-?\d+) \d+x\d+$'; [int]$Matches[1] })
+  for ($k = 1; $found -and $chosen -eq 0 -and $k -lt $boxes.Count; $k++) {
+    $button = Parts | Where-Object { $_ -match "'Uninstall (.+?) \.\.\.'" } | Select-Object -First 1
+    if ($button -match "'Uninstall (.+?) \.\.\.'" -and $name.StartsWith($Matches[1], 'OrdinalIgnoreCase')) { break }
+    Say "not this one: $button"
+    Press-Line $boxes[$k - 1]; Start-Sleep 2; Press-Line $boxes[$k]; Start-Sleep 2
+  }
+  $n++; $chosen += [int]$found; Save-Screen "a-chosen$n"
   $button = Parts | Where-Object { $_ -match "'Uninstall " } | Select-Object -First 1
   Say "looked for '$name' as '$typed', found $found, button $button"
   $null = At '\[TEdit\]'; [Windows.Forms.SendKeys]::SendWait("{END}{BACKSPACE $($typed.Length)}"); Start-Sleep 2
@@ -53,10 +67,11 @@ foreach ($name in $Names.Split('|')) {
 $first = [regex]::Escape($Names.Split('|')[0].Split(' ')[0])
 if ($chosen -eq 0 -or ($chosen -eq 1 -and $button -notmatch "'Uninstall $first") -or ($chosen -gt 1 -and $button -notmatch "'Uninstall $chosen ")) { Say 'WRONG CHOICE'; exit 5 }
 $null = At "'Uninstall "
-if (-not (Wait-For "'Start Normal" 900)) { Say 'NO PREVIEW'; Save-Screen 'x-nopreview'; exit 6 }
+if (-not (Wait-For "'Start Normal" 300)) { Say 'NO PREVIEW'; Save-Screen 'x-nopreview'; exit 6 }
 Say 'preview'
 # Its box for a silent uninstall is drawn, not a control we can press by name.
-[Win]::Click(16, 541); Start-Sleep 2
+# It also doubts whoever reads its list in less than four seconds.
+[Win]::Click(16, 541); Start-Sleep 8
 Save-Screen 'b-preview'
 "RIVAL buttons: $(Parts | Where-Object { $_ -match "'Start" })"
 $null = At "'Start "; Start-Sleep 3
@@ -68,7 +83,7 @@ while (-not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt $end) {
   # Questions of the app's own uninstaller. It is a person's job to say yes.
   foreach ($q in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Name -notmatch 'powershell|pwsh|explorer|conhost|WindowsTerminal|Runner|SearchHost|StartMenu|TextInput|provjob|cmd' }) {
     $lines = [Win]::List($q.Id) | Where-Object { $_ -notlike '* hidden' }
-    if ($lines -match '(?i)(restart|reboot)' -and ($no = $lines | Where-Object { $_ -match "Button\] '&?No" } | Select-Object -First 1)) { Say "no: $no"; Press-Line $no; continue }
+    if ($q.Id -ne $p.Id -and $lines -match '(?i)(restart|reboot)' -and ($no = $lines | Where-Object { $_ -match "Button\] '&?No" } | Select-Object -First 1)) { Say "no: $no"; Press-Line $no; continue }
     $yes = $lines | Where-Object { $_ -match "Button\] '&?(Yes|OK|Uninstall|Next|Finish|Close|Remove|Continue)" -and $_ -notmatch 'Glyph' } | Select-Object -First 1
     if ($yes) { Say "yes: $($q.Name) $yes"; Press-Line $yes }
   }
