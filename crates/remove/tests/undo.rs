@@ -334,6 +334,11 @@ fn the_machines_part_comes_back_too() {
     run("sc.exe", &["failure", &name, "reset=", "60", "actions=", "restart/1000"]);
     let task = format!(r"\{name}\Deep\Update");
     run("schtasks", &["/create", "/f", "/sc", "onlogon", "/tn", &task, "/tr", r"C:\Windows\System32\cmd.exe /C exit"]);
+    // Old installers give Windows itself a right that it has anyway.
+    run("powershell", &["-NoProfile", "-Command", &format!(
+        "$s=New-Object -ComObject Schedule.Service;$s.Connect();$t=$s.GetFolder('\\{name}\\Deep').GetTask('Update');\
+         $t.SetSecurityDescriptor('D:(A;;FX;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)',16);$t.GetSecurityDescriptor(4)"
+    )]);
 
     let service = RegPath::new(Hive::Machine, &format!(r"SYSTEM\CurrentControlSet\Services\{name}")).unwrap();
     let state = || (registry::read_tree(&locked_key), services::read(&name), registry::read_tree(&service), tasks::read(&task), rights_of(&shared));

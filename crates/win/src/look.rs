@@ -78,6 +78,16 @@ fn guess_kind(places: &Places, path: &WinPath, is_program: bool) -> Kind {
     }
 }
 
+/// The name of a folder around this one, or its own, that usually holds what people
+/// made. Only counts inside the places for data, because `D:\Projects\Foo` says
+/// nothing about `Foo`.
+fn your_folder_of(places: &Places, path: &WinPath) -> Option<String> {
+    let roots = places.app_data.iter().chain(&places.program_data).chain(&places.profile);
+    let below = roots.filter(|root| path.is_inside(root)).max_by_key(|root| root.as_str().len()).and_then(|root| path.as_str().get(root.as_str().len()..))?;
+    let names: Vec<String> = below.split('\\').map(str::to_lowercase).filter(|n| YOUR_FOLDERS.contains(&n.as_str())).collect();
+    names.iter().find(|n| !PERHAPS_THE_PROGRAMS.contains(&n.as_str())).or(names.first()).cloned()
+}
+
 /// Names that say no more than "files", so they count only in a program folder.
 const PERHAPS_YOURS: &[&str] = &["docs", "exports", "my files", "output"];
 
@@ -221,7 +231,8 @@ pub fn look(item: &Item, kind: Option<Kind>, c: &Context) -> (Facts, Size) {
                 let (yours, new_folders) = Default::default();
                 let is_own_place = c.program_folder.is_some() || path.key().contains(r"\VIRTUALSTORE\");
                 let mut walk = Walk { size, user_file: None, newest: info.modified().ok(), yours, new_folders, own_ends: c.own_ends, is_own_place, odd: false, installed: c.program_folder, stop: c.stop };
-                walk.folder(path.as_str().as_ref(), None);
+                let outer = your_folder_of(c.places, path).filter(|_| c.program_folder.is_none());
+                walk.folder(path.as_str().as_ref(), outer.as_deref());
                 size = walk.size.clone();
                 facts.user_file = walk.user_file.take().map(|file| file.strip_prefix(path.as_str()).unwrap_or(&file).to_string_lossy().into_owned());
                 facts.rests = !size.partial && is_long_ago(walk.newest);
@@ -292,6 +303,17 @@ fn other_program(folder: &WinPath, c: &Context) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_that_hold_what_people_made() {
+        let at = |path: &str| WinPath::parse(path).unwrap();
+        let places = Places { app_data: vec![at(r"C:\Users\Ana\AppData\Roaming")], profile: vec![at(r"C:\Users\Ana")], ..Default::default() };
+        let name = |path: &str| your_folder_of(&places, &at(path));
+        assert_eq!(name(r"C:\Users\Ana\AppData\Roaming\Foo\Backups").as_deref(), Some("backups"));
+        assert_eq!(name(r"C:\Users\Ana\AppData\Roaming\Foo\Saved\saves\1").as_deref(), Some("saves"));
+        assert_eq!(name(r"C:\Users\Ana\.foo\vault").as_deref(), Some("vault"));
+        assert_eq!((name(r"C:\Users\Ana\AppData\Roaming\Foo\Cache"), name(r"D:\Projects\Foo\data")), (None, None));
+    }
 
     #[test]
     fn old_settings_are_no_work_of_the_user() {

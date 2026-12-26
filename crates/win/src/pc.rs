@@ -398,6 +398,7 @@ impl Pc {
             let (mut facts, size) = if refused { (cheap(item, &context(item)), Size::default()) } else { look(item, kind, &context(item)) };
             facts.only_own_types = only_own_types;
             facts.leads_nowhere = is_dead_choice(item)
+                || (arrived.contains(item) && starts_nothing(item))
                 || (arrived.contains(item) && (corners::is_of_gone_package(item) || self.is_of_a_gone_shortcut(item)))
                 || registered.is_some_and(|r| self.is_empty_service(r))
                 || registered.is_some_and(|r| r.kind == Kind::Trace && crate::look::file_presence(&r.target).0 == Presence::Missing);
@@ -528,6 +529,17 @@ fn is_dead_choice(item: &Item) -> bool {
     let is_all = |k: &crate::Key| matches!(k.names_checked(), (names, true) if names.iter().all(|n| n.starts_with("UserChoice")));
     let choice = crate::Key::open(path).ok().filter(|k| k.values().is_empty() && is_all(k));
     choice.and_then(|k| k.text("UserChoice", "ProgId")).is_some_and(|name| !is_file_type(&name))
+}
+
+/// True for the name of a file or link type under which no program, icon or
+/// anything else is left, only what the type is called.
+fn starts_nothing(item: &Item) -> bool {
+    const LABELS: [&str; 6] = ["", "BrowserFlags", "Content Type", "EditFlags", "FriendlyTypeName", "URL Protocol"];
+    let Item::Key(path) = item else { return false };
+    let is_type = below_classes(path).is_some_and(|name| !name.contains('\\') && !name.starts_with('.') && !Places::is_shared_class(&name));
+    is_type && crate::Key::open(path).is_ok_and(|key| {
+        key.names_checked() == (vec![], true) && matches!(key.values_checked(), (values, true) if values.iter().all(|(name, _)| LABELS.iter().any(|l| name.eq_ignore_ascii_case(l))))
+    })
 }
 
 /// True when nothing in this extension's key is for anybody else. Anything we

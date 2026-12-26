@@ -320,8 +320,8 @@ mod tests {
         let app = App { name: "Krita (x64) 5.3 (git bd6e8d0)".into(), ..Default::default() };
         let installed = crate::Installed { app, source: crate::Source::Store { family: String::new() }, hidden: false, changed: 0, helper: false };
         let known = Known { installed, claims: vec![], names: vec!["krita".into()], makers: vec![], engine: None, ids: vec![], since: None, programs: vec![], stated: vec![] };
-        assert!(["Kde.Krita", "krita.KritaApplication", "KDE.Krita.Client"].iter().all(|id| names_app(&known, id)));
-        assert!(!["Krita", r"C:\Krita.exe", "Kde.KritaTools", "Foo.Client", "krita!App"].iter().any(|id| names_app(&known, id)));
+        assert!(["Kde.Krita", "krita.KritaApplication", "KDE.Krita.Client", "Krita"].iter().all(|id| names_app(&known, id)));
+        assert!(!["Krita Tools", "KritaTools", r"C:\Krita.exe", "Kde.KritaTools", "Foo.Client", "krita!App"].iter().any(|id| names_app(&known, id)));
         for name in ["krita.log", "kritarc", "krita-sysinfo.log", "krita.ini"] {
             assert!(file_fits(&known, name), "{name}");
         }

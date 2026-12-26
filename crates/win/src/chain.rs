@@ -263,6 +263,7 @@ impl Pc {
             let stem = program.rsplit_once('.').map_or("", |(stem, _)| stem);
             let mut keys = vec![format!(r"{REPORTS}\{program}"), format!(r"{LEAKS}\{program}")];
             for view in ["", r"WOW6432Node\"] {
+                keys.push(format!(r"SOFTWARE\{view}Microsoft\MediaPlayer\ShimInclusionList\{program}"));
                 keys.extend(["RASAPI32", "RASMANCS"].map(|end| format!(r"SOFTWARE\{view}Microsoft\Tracing\{stem}_{end}")));
             }
             keys.push(format!(r"SOFTWARE\Classes\AppID\{program}"));

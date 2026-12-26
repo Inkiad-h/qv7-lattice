@@ -94,6 +94,28 @@ pub fn delete(path: &str) -> Result<(), Problem> {
     })
 }
 
+/// The rights without those that are only there because of the folder.
+fn own_rights(all: &str) -> String {
+    let mut out = String::new();
+    let mut rest = all;
+    while let Some((before, from)) = rest.split_once('(') {
+        let Some((entry, after)) = from.split_once(')') else { return all.into() };
+        let is_from_folder = entry.split(';').nth(1).is_some_and(|flags| flags.as_bytes().chunks(2).any(|flag| flag == b"ID"));
+        out.push_str(before);
+        if !is_from_folder {
+            out.push_str(&format!("({entry})"));
+        }
+        rest = after;
+    }
+    out + rest
+}
+
+#[test]
+fn rights_from_the_folder_are_left_out() {
+    assert_eq!(own_rights("D:(A;;FX;;;SY)(A;ID;0x1f019f;;;BA)(A;OICIID;FA;;;SY)(A;;FR;;;LA)"), "D:(A;;FX;;;SY)(A;;FR;;;LA)");
+    assert_eq!((own_rights("D:P(A;;FA;;;BA)"), own_rights(""), own_rights("D:(A;")), ("D:P(A;;FA;;;BA)".into(), String::new(), "D:(A;".into()));
+}
+
 pub fn create(path: &str, task: &Task) -> Result<(), Problem> {
     if read(path).is_ok() {
         return Ok(());
@@ -110,8 +132,13 @@ pub fn create(path: &str, task: &Task) -> Result<(), Problem> {
             let _ = root.CreateFolder(&BSTR::from(folder), &none);
             let made = root.RegisterTask(&BSTR::from(path), &BSTR::from(task.xml.as_str()), TASK_CREATE.0, &none, &none, TASK_LOGON_TYPE(task.sign_in), &none)?;
             // Set afterwards, because otherwise Windows also writes them into the task.
-            if !task.rights.is_empty() && made.GetSecurityDescriptor(WHO_MAY).is_ok_and(|now| now.to_string() != task.rights) {
-                let _ = made.SetSecurityDescriptor(&BSTR::from(task.rights.as_str()), TASK_DONT_ADD_PRINCIPAL_ACE.0);
+            // Windows adds what comes from the folder by itself, and refuses it here.
+            let own = own_rights(&task.rights);
+            for rights in [&own, &task.rights].into_iter().filter(|r| !r.is_empty()) {
+                if made.GetSecurityDescriptor(WHO_MAY).is_ok_and(|now| now.to_string() == task.rights) {
+                    break;
+                }
+                let _ = made.SetSecurityDescriptor(&BSTR::from(rights.as_str()), TASK_DONT_ADD_PRINCIPAL_ACE.0);
             }
             Ok(())
         }

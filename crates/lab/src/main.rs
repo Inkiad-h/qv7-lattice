@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use trial::Trial;
-use win::{Folders, Found, Installed, Key, Source, installed};
+use win::{Folders, Found, Installed, Key, Pc, Source, installed};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Report {
@@ -56,6 +56,10 @@ fn content(item: &rules::Item) -> Option<String> {
             format!("{} below: {}", values(&key), key.names().iter().take(8).map(below).collect::<Vec<_>>().join(", "))
         }
         Item::Value(path, name) => Key::open(path).ok()?.get("", name).map(|data| short(&data))?,
+        Item::Service(name) => {
+            let key = Key::open(&rules::RegPath::new(rules::Hive::Machine, &format!(r"SYSTEM\CurrentControlSet\Services\{name}"))?).ok()?;
+            key.values().iter().map(|(name, data)| format!("\"{name}\" = {}", short(data))).collect::<Vec<_>>().join(", ")
+        }
         _ => return None,
     };
     Some(format!("{item}: {}", text.chars().take(500).collect::<String>()))
@@ -119,6 +123,21 @@ fn quiet_uninstall(app: &Installed, folders: &Folders) -> Option<(String, String
             None => format!("{uninstall} {word}"),
         }),
     })
+}
+
+/// What OCD knows about the things it did not show.
+fn why_missed(remains: &[Remains], missed: &[rules::Item]) -> Vec<String> {
+    let pc = Pc::read();
+    let mut out = Vec::new();
+    for app in remains {
+        let all = pc.check(&app.known, &|| false);
+        for item in missed.iter().take(60) {
+            let signs: Vec<_> = app.known.claims.iter().filter(|c| c.item.covers(item) || item.covers(&c.item)).map(|c| (c.item.to_string(), c.evidence, c.shared)).take(6).collect();
+            let rated: Vec<_> = all.iter().filter(|f| f.item.covers(item) || item.covers(&f.item)).map(|f| (f.item.to_string(), f.verdict.rating, f.verdict.reasons.join(" "))).take(4).collect();
+            out.push(format!("WHY {item}: saved signs {signs:?}, rated {rated:?}"));
+        }
+    }
+    out
 }
 
 fn open(link: &Path) {
@@ -316,6 +335,7 @@ fn test(package: &str, tools: &Path, work: &Path, rival: bool) -> Report {
     let unticked = report.found.iter().filter(|f| !f.verdict.ticked).map(|f| &f.item);
     report.contents = report.score.missed_items.iter().chain(unticked).filter_map(content).collect();
     let Some(watching) = watching else { return report };
+    report.contents.extend(why_missed(&remains, &report.score.missed_items));
     let _ = Command::new(&catcher).arg("--stop").status();
     finish(watching, 15);
     if report.problem.is_empty() && !remains.is_empty() {
