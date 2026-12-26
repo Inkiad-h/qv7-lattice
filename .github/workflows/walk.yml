@@ -8,6 +8,11 @@ jobs:
   walk:
     runs-on: windows-2025
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # They do not depend on each other, so each has a machine of its own.
+        way: [how_fast, older_apps, the_whole_way]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v5
@@ -24,7 +29,7 @@ jobs:
           OCD_ADMIN: ${{ github.workspace }}\target\debug\ocd-admin.exe
         run: |
           winget --version
-          cargo test --locked -p engine --test whole_way -- --ignored --nocapture --test-threads=1
+          cargo test --locked -p engine --test whole_way -- --ignored --nocapture --test-threads=1 --exact ${{ matrix.way }}
           $code = $LASTEXITCODE
           Get-ChildItem "$env:LOCALAPPDATA\OCD" -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 220
           Get-Content "$env:LOCALAPPDATA\OCD\catcher.log" -ErrorAction SilentlyContinue

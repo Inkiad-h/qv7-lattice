@@ -1,0 +1,35 @@
+name: Real window
+# Clicks through the real window with real apps.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  drive:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [notice, large]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: pictures-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - run: cargo build --locked -p window -p catcher -p admin
+      - name: Drive
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+          & .github\drive\${{ matrix.what }}.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.what }}
+          path: pictures
+          if-no-files-found: ignore
