@@ -33,6 +33,9 @@ pub enum Action {
     /// An installer seems to start. Note what there is before it adds anything.
     /// This comes straight from Windows' signs and not from the list of apps.
     Photo,
+    /// Read the identities of all shortcuts again, some time after a new app was
+    /// saved. Windows learns them later than we do.
+    Links,
 }
 
 #[derive(Default)]

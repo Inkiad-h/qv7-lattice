@@ -146,7 +146,9 @@ pub fn run(folders: &Folders, remains: &[Remains], facts: &[Judged], before: &[I
     for (what, was) in &old {
         let is = new.get(what);
         if is != Some(was) && !histories.contains(what) {
-            let short = |text: &str| text.chars().take(600).collect::<String>();
+            // From where they differ, which can be far behind the start.
+            let same = is.map_or(0, |is| was.chars().zip(is.chars()).take_while(|(a, b)| a == b).count()).saturating_sub(80);
+            let short = |text: &str| text.chars().skip(same).take(400).collect::<String>();
             trial.not_restored.push(format!("{what} was {} and is {}", short(was), short(is.map_or("missing", String::as_str))));
         }
     }

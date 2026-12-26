@@ -55,6 +55,14 @@ fn print_found(found: &[Found], all: bool) {
     }
 }
 
+/// A warning that other apps may need what is found.
+fn print_related(related: &[win::Related]) {
+    if !related.is_empty() {
+        println!("\nThese apps belong together with it and are still here:");
+        related.iter().for_each(|r| println!("  {}. {}", r.app, r.why));
+    }
+}
+
 fn find<'a>(pc: &'a Pc, name: &str) -> Vec<&'a Known> {
     let name = name.to_lowercase();
     let mut fits: Vec<&Known> = pc.apps.iter().filter(|k| !k.installed.hidden && k.installed.app.name.to_lowercase().contains(&name)).collect();
@@ -103,6 +111,7 @@ fn remove_ticked(home: &Home, keep_settings: bool) {
             let wanted: Vec<Item> = ticked.map(|f| f.item.clone()).collect();
             println!("{name} was uninstalled and left this:");
             print_found(&app.found, true);
+            print_related(&app.related);
             if wanted.is_empty() || !agrees(&format!("\nRemove {} things? You can undo it later.", wanted.len())) {
                 stayed.extend(app.found.iter().map(|f| f.item.clone()));
                 continue;
@@ -145,6 +154,7 @@ fn main() {
                     let found = pc.check(known, &|| false);
                     println!("{} {}, {} items checked in {:.0} ms", known.installed.app.name, known.installed.app.version, found.len(), start.elapsed().as_secs_f64() * 1e3);
                     print_found(&found, *rest == ["all"]);
+                    print_related(&pc.related(known));
                 }
                 several => {
                     println!("Several apps fit. Please be more exact:");
@@ -159,6 +169,7 @@ fn main() {
             for remains in reviews.iter().flat_map(|(_, r)| &r.apps) {
                 println!("{} {} was uninstalled and left this:", remains.known.installed.app.name, remains.known.installed.app.version);
                 print_found(&remains.found, true);
+                print_related(&remains.related);
                 println!();
             }
             if reviews.is_empty() {

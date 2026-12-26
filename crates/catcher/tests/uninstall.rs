@@ -126,6 +126,7 @@ fn an_update_is_ignored_and_an_installation_and_uninstalls_are_caught() {
             Action::Save { replaced } => store.save(&pc(), replaced).is_ok(),
             Action::Check(ids) => store.check(&pc(), ids).is_ok(),
             Action::Photo => store.begin(&stage.folders()).is_ok(),
+            Action::Links => store.note_links(&win::links(&stage.folders())).is_ok(),
             Action::Wait(_) => true,
         };
         println!("{:.1} s: {action:?} took {:.1} s, worked: {worked}", at.as_secs_f64(), (begun.elapsed() - at).as_secs_f64());

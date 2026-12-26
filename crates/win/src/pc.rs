@@ -44,6 +44,17 @@ pub struct Known {
 }
 
 impl Known {
+    /// Adds identities that shortcuts into the app carried later than the rest was
+    /// written down.
+    pub fn add_links(&mut self, links: &[(String, WinPath)]) {
+        for (id, _) in links.iter().filter(|(_, file)| self.installed.app.folders.iter().any(|f| file.is_inside(f))) {
+            if !self.ids.contains(id) {
+                self.ids.push(id.clone());
+                self.claims.extend(kept_under(id).into_iter().map(|item| Claim::new(item, Evidence::AppId)));
+            }
+        }
+    }
+
     /// Adds what only the app's program files know. This takes some time, so it
     /// is done when an app is checked, or in the background.
     pub fn complete(&mut self, folders: &Folders) {
@@ -101,6 +112,10 @@ pub struct Pc {
     pub going_away: Vec<WinPath>,
     pub registrations: Vec<Registration>,
     pub running: Vec<Running>,
+    /// The identities that shortcuts carry, with the program each one starts.
+    pub links: Vec<(String, WinPath)>,
+    /// All identities that the Start menu knows.
+    pub(crate) numbers: OnceLock<HashSet<String>>,
     pub(crate) data: DataPlaces,
     pub timings: Vec<(&'static str, Duration)>,
     pub(crate) world: World,
@@ -237,7 +252,7 @@ impl Pc {
         }
         timings.push(("everything together", start.elapsed()));
         let going_away = crate::folders::going_away();
-        Pc { folders, apps, listed, complete, going_away, registrations, running, data, timings, world, late: OnceLock::new(), common: OnceLock::new() }
+        Pc { folders, apps, listed, complete, going_away, registrations, running, links: ids, numbers: OnceLock::new(), data, timings, world, late: OnceLock::new(), common: OnceLock::new() }
     }
 
     pub fn is_installed(&self, id: &str) -> bool {
@@ -286,6 +301,7 @@ impl Pc {
         signs.extend(naming::by_name(known, &self.folders, &self.data));
         signs.extend(naming::of_arrived(known));
         signs.extend(self.mentioned(known));
+        signs.extend(self.makers_arrived(known));
         signs.extend(self.by_maker(known));
         signs.extend(self.from_shared_folder(known));
         signs.extend(self.of_gone_services(known));
@@ -337,7 +353,9 @@ impl Pc {
     fn lead_elsewhere(&self, known: &Known) -> HashSet<Item> {
         let led: HashSet<&Item> = known.claims.iter().filter(|c| c.evidence == Evidence::PointsIntoApp).map(|c| &c.item).collect();
         let mut leads_in: HashMap<&Item, bool> = HashMap::new();
-        for r in self.registrations.iter().chain(&self.late().tasks).filter(|r| led.contains(&r.item)) {
+        // A file that is gone is nobody else's program.
+        let is_there = |r: &&Registration| crate::look::file_presence(&r.target).0 != Presence::Missing;
+        for r in self.registrations.iter().chain(&self.late().tasks).filter(|r| led.contains(&r.item)).filter(is_there) {
             *leads_in.entry(&r.item).or_default() |= known.installed.app.folders.iter().any(|f| r.target.is_same_or_inside(f));
         }
         leads_in.into_iter().filter(|(_, leads_in)| !leads_in).map(|(item, _)| item.clone()).collect()
@@ -354,7 +372,6 @@ impl Pc {
         let (types, own_ends) = (own_types(all), own_ends(all));
         let with = |fits: fn(&Claim) -> bool| all.iter().filter(|c| fits(c)).map(|c| &c.item).collect::<HashSet<&Item>>();
         let arrived = with(|c| c.evidence == Evidence::SeenArriving);
-        let proven = with(|c| c.evidence.strength() == rules::Strength::Proof && !c.shared);
         let context = |item: &Item| Context {
             places: &self.folders.places,
             running: &running,
@@ -362,11 +379,12 @@ impl Pc {
             own_ends: &own_ends,
             app_name: &app.name,
             publisher: &app.publisher,
+            arrived: arrived.contains(item),
             stop,
         };
         let check = |item: &Item| {
             let registered = registered.get(item);
-            let came = arrived.contains(item) && proven.contains(item);
+            let came = arrived.contains(item);
             // Some uninstallers put a file type back that this PC never had.
             let is_own = |name: &str| name.is_empty() || types.contains(&name.to_lowercase()) || (came && !is_file_type(name));
             let only_own_types = Places::is_part_of_extension(item) && holds_only(item, &is_own, &app.folders, came);
@@ -380,6 +398,8 @@ impl Pc {
             let (mut facts, size) = if refused { (cheap(item, &context(item)), Size::default()) } else { look(item, kind, &context(item)) };
             facts.only_own_types = only_own_types;
             facts.leads_nowhere = is_dead_choice(item)
+                || (arrived.contains(item) && (corners::is_of_gone_package(item) || self.is_of_a_gone_shortcut(item)))
+                || registered.is_some_and(|r| self.is_empty_service(r))
                 || registered.is_some_and(|r| r.kind == Kind::Trace && crate::look::file_presence(&r.target).0 == Presence::Missing);
             facts.also_fits = chain::also_fits(kin, item);
             // Tasks and PATH entries are present only if Windows listed them just now.
@@ -424,6 +444,13 @@ impl Pc {
 }
 
 impl Pc {
+    /// True for a service or driver whose file is gone. Windows sets up some of its
+    /// own only later, so a file of Windows says nothing, except for drivers.
+    fn is_empty_service(&self, r: &Registration) -> bool {
+        let is_windows = self.folders.places.windows.iter().any(|w| r.target.is_inside(w)) && !r.target.key().ends_with(".SYS");
+        matches!(r.item, Item::Service(_)) && !is_windows && crate::look::file_presence(&r.target).0 == Presence::Missing
+    }
+
     /// Firefox and Thunderbird keep updates in folders for everybody, named after
     /// the number that is also their identity.
     fn mozilla_updates(&self, ids: &[String]) -> Vec<Claim> {

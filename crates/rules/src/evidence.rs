@@ -55,6 +55,8 @@ pub enum Evidence {
     UnderMaker,
     /// A program in it names the app's maker, who has no other app here.
     SameMaker,
+    /// It has the maker's name, and no other app of that maker is here.
+    MakersName,
     /// Windows named it after one of the app's programs.
     NamedAfterProgram,
     /// Same or similar name.
@@ -73,7 +75,7 @@ impl Evidence {
                 Strength::Proof
             }
             StatedByApp | UsedByRunningApp | SignedByPublisher | ContentsFit | MentionsApp | CameWithApp | SeenArriving | SameName
-            | UnderMaker | SameMaker | NamedAfterProgram => Strength::Strong,
+            | UnderMaker | SameMaker | MakersName | NamedAfterProgram => Strength::Strong,
             SimilarName | NameStart | NameInProgram | LeftEmpty => Strength::Weak,
         }
     }
@@ -101,6 +103,7 @@ impl Evidence {
             SameName => "It has exactly the app's name.",
             UnderMaker => "It is filed under its maker's name.",
             SameMaker => "A program in it is from this app's maker.",
+            MakersName => "It has the name of the app's maker, who has no other app here.",
             NamedAfterProgram => "Windows named it after one of the app's programs.",
             SimilarName => "The name is similar.",
             NameStart => "Its name starts with the app's name.",

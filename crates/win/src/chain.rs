@@ -7,7 +7,8 @@ use crate::naming::{self, begins_with, made_at};
 use crate::pc::{Known, Pc, list_folders, list_keys};
 use crate::reg::{Key, Problem};
 use crate::registrations::{BROWSER_FEATURES, HIVES, Registration, VIEWS, into_folder, kept_for_icon};
-use rules::{App, Claim, Evidence, Hive, Item, Kind, Places, RegPath, Strength, WinPath, same_name};
+use rules::{App, Claim, Evidence, Hive, Item, Kind, Places, RegPath, Strength, WinPath, same_maker, same_name, starts_with_name};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -107,14 +108,14 @@ impl Pc {
     /// maker's name does not say which app something belongs to.
     fn only_app_of<'a>(&self, known: &'a Known) -> &'a [String] {
         let app = &known.installed.app;
-        let is_makers = |other: &App| known.makers.iter().any(|m| same_name(m, &other.publisher));
+        let is_makers = |other: &App| known.makers.iter().any(|m| is_same_maker(m, &other.publisher));
         if self.world.others(app).any(is_makers) { &[] } else { &known.makers }
     }
 
     /// The maker's other installed apps, each with every name it and its programs
     /// go by, in small letters without spaces.
     pub(crate) fn kin(&self, known: &Known) -> Vec<Kin> {
-        let is_makers = |other: &&App| known.makers.iter().any(|m| same_name(m, &other.publisher));
+        let is_makers = |other: &&App| known.makers.iter().any(|m| is_same_maker(m, &other.publisher));
         let names_of = |other: &App| {
             let programs = naming::programs_of(other);
             let stems = programs.iter().filter_map(|p| Some(p.rsplit_once('.')?.0.to_string()));
@@ -139,6 +140,36 @@ impl Pc {
                 out.push(Claim::new(r.item.clone(), Evidence::MentionsApp));
             }
         }
+        out
+    }
+
+    /// What appeared together with the app and is named after its maker, who has
+    /// nothing else here.
+    pub(crate) fn makers_arrived(&self, known: &Known) -> Vec<Claim> {
+        let makers = self.only_app_of(known);
+        let arrived = known.claims.iter().filter(|c| c.evidence == Evidence::SeenArriving && matches!(c.item, Item::Folder(_) | Item::Key(_)));
+        let is_makers = |name: &str| makers.iter().any(|m| is_same_maker(m, name) || (name.chars().count() >= 4 && starts_with_name(m, name)));
+        arrived.filter(|c| is_makers(crate::photo::own_name(&c.item))).map(|c| Claim::new(c.item.clone(), Evidence::MakersName)).collect()
+    }
+
+    /// Installed apps that belong together with this one, for a warning before it
+    /// is uninstalled and before its leftovers go.
+    pub fn related(&self, known: &Known) -> Vec<Related> {
+        let app = &known.installed.app;
+        let is_beside = |folder: &WinPath| app.folders.iter().any(|f| f.is_same_or_inside(folder) || folder.is_inside(f));
+        let shared: Vec<&Item> = known.claims.iter().filter(|c| c.shared && c.item.path().is_some()).map(|c| &c.item).collect();
+        let why = |other: &App| {
+            if let Some(folder) = other.folders.iter().find(|f| is_beside(f)) {
+                Some(format!("Both are in the folder {folder}."))
+            } else if known.makers.iter().chain([&app.publisher]).any(|m| is_same_maker(m, &other.publisher)) {
+                Some("It is from the same maker, so they may share settings and parts.".into())
+            } else {
+                shared.iter().find(|item| self.world.uses(other, item)).map(|item| format!("Both use {item}."))
+            }
+        };
+        let mut out: Vec<Related> = self.world.others(app).filter_map(|o| Some(Related { app: o.name.clone(), why: why(o)? })).collect();
+        out.sort_by(|a, b| a.app.cmp(&b.app));
+        out.dedup();
         out
     }
 
@@ -369,6 +400,18 @@ impl Pc {
             }
         });
     }
+}
+
+fn is_same_maker(a: &str, b: &str) -> bool {
+    same_name(a, b) || same_maker(a, b)
+}
+
+/// An installed app that belongs together with another one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Related {
+    pub app: String,
+    /// The reason, as a sentence.
+    pub why: String,
 }
 
 /// Another installed app of the same maker.

@@ -25,7 +25,8 @@ pub use look::Size;
 pub use pc::{Found, Known, Pc};
 pub use photo::{Before, Photo, Shot};
 pub use reg::{Data, Key, Problem};
-pub use registrations::{Registration, is_history_list};
+pub use chain::Related;
+pub use registrations::{Registration, is_history_list, links};
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

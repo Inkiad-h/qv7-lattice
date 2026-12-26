@@ -24,6 +24,7 @@ fn run(folder: &std::path::Path, action: &Action) -> bool {
         Action::Check(ids) => ("--check", ids, NO_CONSOLE),
         // The installer does not wait for us.
         Action::Photo => ("--photo", &none, NO_CONSOLE),
+        Action::Links => ("--links", &none, NO_CONSOLE | LOW_PRIORITY),
         Action::Wait(_) => return true,
     };
     let Ok(program) = std::env::current_exe() else { return false };
@@ -53,6 +54,13 @@ fn photo(store: &Store) -> bool {
     let start = Instant::now();
     let result = store.begin(&win::Folders::find());
     store.log(&format!("an installer may have started, noted what there is in {} ms: {result:?}", start.elapsed().as_millis()));
+    result.is_ok()
+}
+
+fn links(store: &Store) -> bool {
+    let start = Instant::now();
+    let result = store.note_links(&win::links(&win::Folders::find()));
+    store.log(&format!("read the shortcuts again in {} ms: {result:?} identities", start.elapsed().as_millis()));
     result.is_ok()
 }
 
@@ -106,6 +114,7 @@ fn main() -> ExitCode {
             "--save" => save(&store, ids),
             "--check" => check(&store, ids),
             "--photo" => photo(&store),
+            "--links" => links(&store),
             "--stop" => Event::set_named(&stop),
             _ => false,
         },

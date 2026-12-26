@@ -137,6 +137,9 @@ const LENT_KEYS: &[&str] = &[
     r"SOFTWARE\MICROSOFT\WINDOWS\CURRENTVERSION\EXPLORER\+\NAMESPACE\+",
     r"SOFTWARE\MICROSOFT\WINDOWS\CURRENTVERSION\EXPLORER\BROWSER HELPER OBJECTS\+",
     r"SOFTWARE\MICROSOFT\WINDOWS\CURRENTVERSION\EXPLORER\SHELLICONOVERLAYIDENTIFIERS\+",
+    // What Windows keeps about the helper packages that some apps bring.
+    r"SOFTWARE\CLASSES\LOCAL SETTINGS\SOFTWARE\MICROSOFT\WINDOWS\CURRENTVERSION\APPCONTAINER\STORAGE\+",
+    r"SOFTWARE\CLASSES\PACKAGEDCOM\CLASSINDEX\+",
 ];
 const LENT_VALUES: &[&str] = &[
     r"ENVIRONMENT",
@@ -171,6 +174,20 @@ const SHARED_CLASSES: &[&str] = &[
     "TTFFILE", "TXTFILE", "TYPELIB", "UNKNOWN", "VBEFILE", "VBSFILE", "VIRTUALSTORE", "VXDFILE", "WINDOWS.ISOFILE", "WINDOWS.VHDFILE", "WMFFILE",
     "WSFFILE", "WSHFILE", "XHTMLFILE", "XMLFILE", "XSLFILE",
 ];
+
+/// Those of them that are lists of everybody's entries.
+const CLASS_LISTS: &[&str] = &[
+    "APPID", "APPLICATIONS", "APPUSERMODELID", "CLSID", "INSTALLER", "INTERFACE", "LOCAL SETTINGS", "MIME", "PROTOCOLS",
+    "SYSTEMFILEASSOCIATIONS", "TYPELIB", "VIRTUALSTORE",
+];
+
+/// What the common building blocks of programs keep for all of them together, such
+/// as a list of fonts. Whoever needs it makes it again. A `*` stands for any end.
+const MADE_AGAIN: &[&str] = &[
+    ".DBUS-KEYRINGS", ".THUMBNAILS", "BABL-*", "FONTCONFIG", "GEGL-*", "RECENTLY-USED.XBEL", "SQUIRRELTEMP", "TOASTNOTIFICATIONMANAGERCOMPAT",
+];
+/// The same in the user's part of the registry: where Qt's file window was last.
+const MADE_AGAIN_KEYS: &[&str] = &["QTPROJECT", "TROLLTECH"];
 
 /// Lists inside `shellex` in which each app has its own entry.
 const HANDLER_LISTS: &[&str] = &["CONTEXTMENUHANDLERS", "COPYHOOKHANDLERS", "DRAGDROPHANDLERS", "PROPERTYSHEETHANDLERS"];
@@ -317,6 +334,45 @@ impl Places {
         path.names().any(|name| listed(TOOL_FOLDERS, name))
     }
 
+    /// True for a place in which people make nothing themselves: the data folders of
+    /// programs, their hidden folders in the user's own, and `Software`.
+    pub fn is_for_programs(&self, item: &Item) -> bool {
+        match item {
+            Item::Folder(path) => {
+                let places = [&self.app_data, &self.program_data, &self.program_files, &self.common_files, &self.temp];
+                let mut dots = self.profile.iter().filter_map(|home| path.first_step_inside(home));
+                places.into_iter().any(|list| Self::is_in(list, path)) || dots.any(|first| first.name().starts_with('.'))
+            }
+            Item::Key(key) => matches!(key.plain_names().as_slice(), ["SOFTWARE", vendor, ..] if !SHARED_KEYS.contains(vendor) || *vendor == "MOZILLA"),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_among_programs(&self, item: &Item) -> bool {
+        item.path().is_some_and(|p| Self::is_in(&self.program_files, p) || Self::is_in(&self.common_files, p))
+    }
+
+    /// True for something directly in the folder for temporary files.
+    pub fn is_temporary(&self, item: &Item) -> bool {
+        item.path().and_then(WinPath::parent).is_some_and(|above| self.temp.contains(&above))
+    }
+
+    /// True for what any program makes again when it is missing.
+    pub fn is_made_again(&self, item: &Item) -> bool {
+        match item {
+            Item::Folder(path) | Item::File(path) => {
+                let name = path.name().to_uppercase();
+                let fits = |want: &&str| want.strip_suffix('*').map_or(name == **want, |start| name.starts_with(start));
+                let is_there = path.parent().is_some_and(|above| {
+                    self.app_data.contains(&above) || self.profile.contains(&above) || self.profile.iter().any(|home| home.join(".cache").as_ref() == Some(&above))
+                });
+                is_there && MADE_AGAIN.iter().any(fits)
+            }
+            Item::Key(key) => key.hive() == crate::Hive::User && matches!(key.plain_names().as_slice(), ["SOFTWARE", name] if MADE_AGAIN_KEYS.contains(name)),
+            _ => false,
+        }
+    }
+
     /// True for the key of a file extension such as `Classes\.foo`, for its list of
     /// programs, and for the entry that says which file type it is.
     pub fn is_part_of_extension(item: &Item) -> bool {
@@ -349,6 +405,10 @@ impl Places {
         let is_kind = |name: &str| listed(NEVER_LENT, name) || (listed(SHARED_CLASSES, name) && !name.eq_ignore_ascii_case("ftp"));
         match key.plain_names().as_slice() {
             ["SOFTWARE", "CLASSES", "IM" | "MAILTO"] | ["SOFTWARE", "POLICIES", _] => true,
+            // What one user has set for a class that everybody shares.
+            ["SOFTWARE", "CLASSES", name] if key.hive() == crate::Hive::User && listed(SHARED_CLASSES, name) => !listed(CLASS_LISTS, name),
+            // `.foo\OpenWithList` and the like. Windows only cares about what is in them.
+            ["SOFTWARE", "CLASSES", end, _] if end.starts_with('.') => true,
             ["SOFTWARE", "CLASSES" | "CLIENTS", name] => !is_kind(name),
             ["SOFTWARE", "CLIENTS", _, _] | ["SOFTWARE", "CLASSES", "MIME", "DATABASE", "CONTENT TYPE", _] => true,
             ["SOFTWARE", "MICROSOFT", "WINDOWS", "SHELL", "ASSOCIATIONS", "URLASSOCIATIONS", _] => true,

@@ -101,7 +101,16 @@ fn quiet_uninstall(app: &Installed, folders: &Folders) -> Option<(String, String
         return Some(("Inno Setup".into(), format!("{uninstall} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART")));
     }
     // IrfanView has a word of its own.
-    let word = if name == "iv_uninstall.exe" { "/silent" } else { "/S" };
+    let word = match name.as_str() {
+        "iv_uninstall.exe" => "/silent",
+        // Browsers built on Chrome ask a question without this.
+        "setup.exe" if uninstall.contains("--uninstall") => "--force-uninstall",
+        "anydesk.exe" => "--silent --remove",
+        _ => "/S",
+    };
+    if name == "anydesk.exe" {
+        return Some(("own words".into(), format!("{} {word}", uninstall.split(" --").next().unwrap_or(uninstall))));
+    }
     Some(match quiet {
         Some(command) => ("own quiet command".into(), command),
         // Whatever follows `_?=` is a folder, so it must stay at the end.
@@ -313,6 +322,7 @@ fn test(package: &str, tools: &Path, work: &Path, rival: bool) -> Report {
         report.trial = Some(trial::run(&folders, &remains, &report.facts, &after));
     }
     report.log = std::fs::read_to_string(data.join("catcher.log")).unwrap_or_default();
+    report.log += &std::fs::read_to_string(data.join("links.json")).unwrap_or_default();
     report
 }
 

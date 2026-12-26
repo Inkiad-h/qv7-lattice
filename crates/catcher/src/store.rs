@@ -5,13 +5,13 @@
 //! Whatever is read from here only suggests what to look at. The rules are
 //! applied again before anything is offered, and again before it is removed.
 use crate::decide::is_replaced_by;
-use rules::{Evidence, Item, Kind, Rating};
+use rules::{Evidence, Item, Kind, Rating, WinPath};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use win::{Before, Folders, Found, Installed, Known, Pc, Photo, Shot};
+use win::{Before, Folders, Found, Installed, Known, Pc, Photo, Related, Shot};
 
 const FORMAT: u32 = 1;
 const LONGEST_LOG: u64 = 64 << 10;
@@ -19,6 +19,11 @@ const LONGEST_LOG: u64 = 64 << 10;
 /// started.
 const CALM: &str = "calm.photo";
 const BEGIN: &str = "begin.photo";
+/// The identities that shortcuts carried at any time, for apps that are still here.
+const LINKS: &str = "links.json";
+
+/// An identity, and the program that its shortcut starts.
+type Link = (String, WinPath);
 
 #[derive(Serialize, Deserialize)]
 struct Saved<T> {
@@ -39,6 +44,9 @@ pub struct Remains {
     /// The app as it was before. Needed to apply the rules again.
     pub known: Known,
     pub found: Vec<Found>,
+    /// Apps that are still installed and belong together with this one.
+    #[serde(default)]
+    pub related: Vec<Related>,
 }
 
 impl Review {
@@ -116,11 +124,37 @@ impl Store {
     }
 
     /// Notes what there is, because an installer seems to start. Gives the number
-    /// of things.
+    /// of things. An uninstaller shows the same signs, and it takes the shortcuts
+    /// away, so their identities are noted as well.
     pub fn begin(&self, folders: &Folders) -> io::Result<usize> {
-        let photo = Shot::take(folders).photo();
-        write_bytes(&self.folder.join(BEGIN), &photo.to_bytes())?;
-        Ok(photo.count())
+        std::thread::scope(|s| {
+            let links = s.spawn(|| self.note_links(&win::links(folders)));
+            let photo = Shot::take(folders).photo();
+            write_bytes(&self.folder.join(BEGIN), &photo.to_bytes())?;
+            // Without them, only fewer traces of the app are found.
+            if !links.join().is_ok_and(|result| result.is_ok()) {
+                self.log("the identities of the shortcuts could not be noted");
+            }
+            Ok(photo.count())
+        })
+    }
+
+    fn links(&self) -> Vec<Link> {
+        read(&self.folder.join(LINKS)).unwrap_or_default()
+    }
+
+    /// Adds these identities to the known ones. Only those of apps that we have
+    /// records of are kept. Gives their number.
+    pub fn note_links(&self, now: &[Link]) -> io::Result<usize> {
+        let index = self.index();
+        let is_known = |file: &WinPath| index.iter().flat_map(|i| &i.app.folders).any(|f| file.is_inside(f));
+        let mut all = self.links();
+        all.extend(now.iter().cloned());
+        all.retain(|(_, file)| is_known(file));
+        all.sort();
+        all.dedup();
+        write(&self.folder.join(LINKS), &all)?;
+        Ok(all.len())
     }
 
     /// Saves what is known about every installed app. Records of apps that are
@@ -173,6 +207,7 @@ impl Store {
         let mut index: Vec<Installed> = pc.listed.iter().filter(|i| !i.hidden).cloned().collect();
         index.extend(self.index().into_iter().filter(|i| !pc.is_installed(&i.app.id) && !replaced.contains(&i.app.id)));
         write(&self.index_file(), &index)?;
+        self.note_links(&pc.links)?;
         let now = now.photo();
         // While something is still being installed, the older photos are needed.
         if has_new || !before.begin.is_some_and(|b| b.is_fresh_at(now.taken)) {
@@ -207,17 +242,20 @@ impl Store {
         // It may have come back since we were asked.
         let gone: Vec<String> = ids.iter().filter(|id| !pc.is_installed(id)).cloned().collect();
         let mut apps: Vec<Remains> = Vec::new();
+        let links: Vec<Link> = self.links().into_iter().chain(pc.links.iter().cloned()).collect();
         for mut known in gone.iter().filter_map(|id| self.known(id)) {
             let last = pc.arrived_at_the_end(&known, &now, &before);
             if !last.is_empty() {
                 self.log(&format!("{} things arrived while {} was being removed", last.len(), known.installed.app.name));
             }
             known.claims.extend(last);
+            known.add_links(&links);
             let mut found = pc.check(&known, &|| false);
             found.retain(|f| f.verdict.rating < Rating::Unknown);
             found.retain(|f| !apps.iter().flat_map(|a| &a.found).any(|other| other.item == f.item));
             if !found.is_empty() {
-                apps.push(Remains { known, found });
+                let related = pc.related(&known);
+                apps.push(Remains { known, found, related });
             }
         }
         let mut file = None;
@@ -270,6 +308,24 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identities_are_kept_as_long_as_their_app() {
+        let folder = std::env::temp_dir().join(format!("catcher-links-{}", std::process::id()));
+        let store = Store::at(folder.clone());
+        let file = |path: &str| WinPath::parse(path).unwrap();
+        let app = r#"{"format":1,"content":[{"app":{"id":"x","name":"Foo","publisher":"","version":"","folders":["C:\\Foo"]},"source":{"Store":{"family":"x"}},"hidden":false,"helper":false,"changed":0}]}"#;
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(store.index_file(), app).unwrap();
+        assert_eq!(store.index().len(), 1, "the test's own record must be readable");
+        let link = |id: &str, path: &str| (id.to_string(), file(path));
+        assert_eq!(store.note_links(&[link("Foo.App", r"C:\Foo\foo.exe"), link("Bar.App", r"C:\Bar\bar.exe")]).unwrap(), 1);
+        // The shortcut is gone, but not the app.
+        assert_eq!(store.note_links(&[link("Foo.Tool", r"C:\Foo\tool.exe")]).unwrap(), 2);
+        std::fs::remove_file(store.index_file()).unwrap();
+        assert_eq!(store.note_links(&[]).unwrap(), 0);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn damaged_or_foreign_files_are_ignored() {

@@ -1,4 +1,4 @@
-use crate::{App, Claim, Evidence, Item, Places, Strength, WinPath, exactly_named, is_general, is_makers_name, same_name};
+use crate::{App, Claim, Evidence, Item, Places, Strength, WinPath, exactly_named, is_general, is_makers_name, is_of_an_installer, same_name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -54,6 +54,8 @@ pub struct Facts {
     pub only_own_types: bool,
     /// What it is about, such as a file or a service, is gone.
     pub leads_nowhere: bool,
+    /// Nobody has changed it, or anything in it, for more than a day.
+    pub rests: bool,
     /// Another installed app of the same maker that goes by this name too, or
     /// that has a program with this name.
     pub also_fits: Option<String>,
@@ -204,6 +206,12 @@ impl World {
         near(map, &key).map(|who| &self.living[who]).find(|other| !Self::is_same_app(app, other))
     }
 
+    /// True when this installed app is known to use exactly this.
+    pub fn uses(&self, app: &App, item: &Item) -> bool {
+        let map = if item.path().is_some() { &self.paths } else { &self.others };
+        map.get(&other_key(item)).is_some_and(|who| who.iter().any(|w| self.living[*w].id == app.id))
+    }
+
     fn other_version_of(&self, app: &App) -> Option<&App> {
         self.living.iter().find(|other| same_name(&other.name, &app.name) && !Self::is_same_app(app, other))
     }
@@ -332,7 +340,15 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
         Item::Folder(p) => Some(p),
         _ => None,
     };
-    let is_general = !proven && folder.is_some_and(|f| is_general(f.name()));
+    // `Foo\Cache` needs no name of its own when it is certain whose `Foo` is.
+    let mut above: Vec<Evidence> = claims
+        .iter()
+        .filter(|c| c.item != *item && strength(c) >= Strength::Strong && c.item.path().is_some_and(|p| !is_general(p.name())))
+        .map(|c| if c.evidence == Evidence::CameWithApp { Evidence::SeenArriving } else { c.evidence })
+        .collect();
+    above.sort();
+    above.dedup();
+    let is_general = !proven && above.len() < 2 && folder.is_some_and(|f| is_general(f.name()));
     if !proven && (strong.is_empty() || (is_general && !arrived)) {
         return result(Rating::Unknown, Some("We don't know whose this is.".into()));
     }
@@ -355,6 +371,21 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
     if leads_to.is_some_and(|p| world.places.holds_other_tools(p)) {
         return result(Rating::CheckFirst, Some("Tools you installed yourself may be in here too.".into()));
     }
+    // It was not there before, so nobody else can miss it.
+    if arrived && facts.is_empty && (Places::is_entry(item) || world.places.is_for_programs(item)) {
+        return result(Rating::Safe, Some("There is nothing in it.".into()));
+    }
+    if arrived && world.places.is_made_again(item) {
+        return result(Rating::Safe, Some("Programs make this again when they need it.".into()));
+    }
+    if arrived && world.places.is_temporary(item) {
+        if item.path().is_some_and(|p| is_of_an_installer(p.name())) {
+            return result(Rating::Safe, Some("An installer left it behind when it had ended.".into()));
+        }
+        if facts.rests {
+            return result(Rating::Safe, Some("It is a temporary file, and nobody has used it since.".into()));
+        }
+    }
     // `Common Files\Adobe` is where a maker puts what several of its apps need,
     // and where plug-ins of others end up.
     let is_common = |path: &WinPath| {
@@ -369,6 +400,9 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
         && folder.is_some_and(|f| is_makers_name(f.name(), app) && !app.folders.contains(f))
         // `vlc` of "VLC media player" looks like a maker's name, but it is the app's.
         && !(kinds.contains(&Evidence::SameName) && (kinds.contains(&Evidence::CameWithApp) || arrived))
+        // It came with the maker's only app. Among the programs there may still be one
+        // that is not in the list of installed apps.
+        && !(arrived && kinds.contains(&Evidence::MakersName) && !world.places.is_among_programs(item))
         // Windows' copy of the app's own folder is no shared place either.
         && !claims.iter().any(|c| c.item == *item && c.evidence == Evidence::GoesWith)
     {
@@ -383,15 +417,11 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
     if let Some(other) = facts.also_fits.as_ref().filter(|_| !proven) {
         return result(Rating::CheckFirst, Some(format!("{other} has a part with the same name and may need it.")));
     }
-    // It was not there before, so nobody else can miss it.
     if arrived && facts.only_own_types && Places::is_part_of_extension(item) {
         return result(Rating::Safe, Some("Nothing in it is for another app.".into()));
     }
     if arrived && facts.leads_nowhere {
         return result(Rating::Safe, Some("What it is about is gone.".into()));
-    }
-    if arrived && facts.is_empty && Places::is_entry(item) {
-        return result(Rating::Safe, Some("There is nothing in it.".into()));
     }
     if !arrived && Places::is_slot(item) {
         return result(Rating::CheckFirst, Some("Another app may have been set here before this one.".into()));

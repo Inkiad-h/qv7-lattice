@@ -530,6 +530,68 @@ fn what_arrived_and_serves_nobody_is_ticked() {
     }
 }
 
+/// Five more things that nobody can miss, each beside its opposite.
+#[test]
+fn what_arrived_and_is_junk_is_ticked() {
+    let foo = app("Foo", "Maker Ltd.", &[r"C:\Program Files\Foo"]);
+    let ticked = |item: Item, why: &[Evidence], facts: Facts| decide(&foo, &item, why, &facts, &[]).ticked;
+    let (empty, full) = (|| Facts { is_empty: true, ..there(Kind::Settings) }, || there(Kind::Settings));
+    let file = |path: &str| Item::File(p(path));
+    let data = r"C:\Users\Ana\AppData";
+    // Empty, in a place that is only for programs.
+    for item in [
+        folder(&format!(r"{data}\Roaming\odd.com")), folder(r"C:\Users\Ana\.odd"), key(r"HKCU\Software\Odd"), key(r"HKCU\Software\Mozilla\NativeMessagingHosts"),
+        key(r"HKLM\SOFTWARE\Classes\.jpg\OpenWithList"), key(r"HKCU\Software\Classes\*"), key(r"HKCU\Software\Classes\Directory"),
+    ] {
+        assert!(ticked(item.clone(), &[SeenArriving], empty()), "{item}");
+        assert!(!ticked(item.clone(), &[SeenArriving], full()), "{item} holds something");
+        assert!(!ticked(item.clone(), &[SimilarName], empty()), "{item} was there before");
+    }
+    for item in [
+        folder(r"C:\Users\Ana\New folder"), folder(r"C:\Users\Ana\Documents\Odd"), key(r"HKLM\SOFTWARE\Classes\*"), key(r"HKLM\SOFTWARE\Classes\Directory"),
+        key(r"HKLM\SOFTWARE\Classes\.jpg\shell\open"), key(r"HKCU\Software\Microsoft\Odd"), folder(&format!(r"{data}\Local\Packages")),
+    ] {
+        assert!(!ticked(item.clone(), &[SeenArriving], empty()), "{item}");
+    }
+    // Made again by any program that needs it.
+    for item in [folder(&format!(r"{data}\Local\fontconfig")), folder(r"C:\Users\Ana\.dbus-keyrings"), folder(&format!(r"{data}\Local\gegl-0.4")), key(r"HKCU\Software\QtProject")] {
+        assert!(ticked(item.clone(), &[SeenArriving], full()) && !ticked(item.clone(), &[SimilarName], full()), "{item}");
+    }
+    assert!(!ticked(folder(r"C:\ProgramData\Bar\fontconfig"), &[SeenArriving], full()), "somebody's own");
+    // Temporary files: those of an installer, and others that are not in use.
+    let temp = |name: &str| folder(&format!(r"{data}\Local\Temp\{name}"));
+    let rests = || Facts { rests: true, ..there(Kind::Cache) };
+    assert!(ticked(temp("is-1FCLA.tmp"), &[SeenArriving], full()) && !ticked(temp("is-1FCLA.tmp"), &[SimilarName], rests()));
+    assert!(ticked(temp("odd"), &[SeenArriving], rests()) && !ticked(temp("odd"), &[SeenArriving], full()));
+    let written = Facts { user_file: Some("letter.docx".into()), ..rests() };
+    assert!(!ticked(temp("odd"), &[SeenArriving], written));
+    assert!(!ticked(file(&format!(r"{data}\Roaming\is-1FCLA.tmp")), &[SeenArriving], rests()), "not in the folder for temporary files");
+}
+
+#[test]
+fn the_makers_name_and_the_right_moment() {
+    let foo = app("Foo", "Maker, Inc.", &[r"C:\Program Files\Foo"]);
+    let holds = || Facts { holds_others: Some("odd.ini".into()), ..there(Kind::Settings) };
+    let ticked = |path: &str, why: &[Evidence]| decide(&foo, &folder(path), why, &holds(), &[]).ticked;
+    assert!(ticked(r"C:\ProgramData\Maker", &[SeenArriving, MakersName]));
+    assert!(!ticked(r"C:\ProgramData\Maker", &[SeenArriving]) && !ticked(r"C:\ProgramData\Maker", &[MakersName]));
+    assert!(!ticked(r"C:\Program Files\Maker", &[SeenArriving, MakersName]), "a program without an entry may be in it");
+    assert!(!ticked(r"C:\Program Files\Common Files\Maker", &[SeenArriving, MakersName]));
+}
+
+#[test]
+fn a_general_name_inside_a_folder_that_is_certain() {
+    let foo = app("Foo", "Maker", &[r"C:\Program Files\Foo"]);
+    let ticked = |outer: &str, why: &[Evidence]| {
+        let world = World::new(places());
+        let claims: Vec<Claim> = why.iter().map(|e| Claim::new(folder(outer), *e)).collect();
+        judge(&foo, &folder(&format!(r"{outer}\Cache")), &claims, &there(Kind::Cache), &world).ticked
+    };
+    assert!(ticked(r"C:\ProgramData\Foo", &[SameName, SeenArriving]) && !ticked(r"C:\ProgramData\Foo", &[SameName]));
+    assert!(!ticked(r"C:\ProgramData\Foo", &[CameWithApp, SeenArriving]), "both only say when it came");
+    assert!(!ticked(r"C:\ProgramData\Update", &[StatedByApp, SeenArriving]), "the outer name says nothing either");
+}
+
 #[test]
 fn a_locked_key_is_shown_when_we_saw_it_come() {
     let foo = app("Foo", "Maker", &[]);

@@ -22,7 +22,7 @@ fn text(item: &IShellItem2, key: &PROPERTYKEY) -> Option<String> {
     }
 }
 
-fn list() -> Result<Vec<(String, String)>> {
+fn list() -> Result<Vec<(String, Option<String>)>> {
     let mut out = Vec::new();
     // SAFETY: plain COM calls on objects we own. All of them only read.
     unsafe {
@@ -34,14 +34,14 @@ fn list() -> Result<Vec<(String, String)>> {
             let [Some(item)] = next else { break };
             let Ok(item) = item.cast::<IShellItem2>() else { continue };
             // Apps from the Store lead to no program.
-            out.extend(text(&item, &ID).zip(text(&item, &TARGET)));
+            out.extend(text(&item, &ID).map(|id| (id, text(&item, &TARGET))));
         }
     }
     Ok(out)
 }
 
 /// Every entry's identity and the program it starts. Nothing if Windows gives no list.
-pub fn read() -> Vec<(String, String)> {
+pub fn read() -> Vec<(String, Option<String>)> {
     // SAFETY: COM is started and stopped on this same thread, and every object
     // is gone before it stops.
     unsafe {
@@ -60,6 +60,6 @@ mod tests {
     fn windows_lists_programs() {
         let all = super::read();
         println!("{} entries", all.len());
-        assert!(all.iter().any(|(_, target)| target.to_lowercase().ends_with(".exe")), "{all:?}");
+        assert!(all.iter().filter_map(|(_, target)| target.as_ref()).any(|target| target.to_lowercase().ends_with(".exe")), "{all:?}");
     }
 }

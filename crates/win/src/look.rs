@@ -33,6 +33,11 @@ const YOUR_FOLDERS: &[&str] = &[
     "backups", "documents", "my games", "my projects", "notes", "projects", "recordings", "save", "saved", "savedgames", "savegames",
     "saves", "screenshots", "userdata", "vault", "vaults", "wallet", "wallets", "workspaces",
 ];
+/// Programs also keep their own old settings under these names.
+const PERHAPS_THE_PROGRAMS: &[&str] = &["backups", "saved"];
+const SETTINGS_FILES: &[&str] = &["cfg", "conf", "ini", "log", "tmp"];
+/// Nobody needs a temporary file for longer than this.
+const A_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Size {
@@ -64,7 +69,7 @@ fn guess_kind(places: &Places, path: &WinPath, is_program: bool) -> Kind {
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
     if is_program || places.program_files.iter().any(|p| path.is_inside(p)) {
         Kind::Program
-    } else if has(&["cache", "-updater", "crashpad", "crashdumps"]) || places.temp.iter().any(|t| path.is_inside(t)) {
+    } else if places.is_made_again(&Item::Folder(path.clone())) || has(&["cache", "-updater", "crashpad", "crashdumps"]) || places.temp.iter().any(|t| path.is_inside(t)) {
         Kind::Cache
     } else if name == "logs" || name == "log" || name.ends_with(".log") {
         Kind::Log
@@ -78,7 +83,9 @@ const PERHAPS_YOURS: &[&str] = &["docs", "exports", "my files", "output"];
 
 struct Walk<'a> {
     size: Size,
-    user_file: Option<String>,
+    user_file: Option<PathBuf>,
+    /// When anything in it was last made or changed.
+    newest: Option<SystemTime>,
     /// In a program folder: what is the user's, and folders made after the app.
     yours: Vec<PathBuf>,
     new_folders: Vec<PathBuf>,
@@ -95,7 +102,9 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn folder(&mut self, path: &Path, in_your_folder: bool) {
+    /// `yours` is the name of the folder around this one that usually holds what
+    /// people made.
+    fn folder(&mut self, path: &Path, your_folder: Option<&str>) {
         let (mut yours, mut has_old) = (vec![], false);
         if (self.stop)() {
             self.size.partial = true;
@@ -111,15 +120,19 @@ impl Walk<'_> {
                 continue;
             };
             let name = entry.file_name().to_string_lossy().to_lowercase();
+            self.newest = self.newest.into_iter().chain(info.modified()).chain(info.created()).max();
             if info.is_dir() && !is_link(&info) {
                 let is_yours = |list: &[&str]| list.contains(&name.as_str());
-                self.folder(&entry.path(), in_your_folder || is_yours(YOUR_FOLDERS) || (self.installed.is_some() && is_yours(PERHAPS_YOURS)));
+                let is_yours = is_yours(YOUR_FOLDERS) || (self.installed.is_some() && is_yours(PERHAPS_YOURS));
+                // A folder such as `saves` counts more than `saved` around it.
+                let weak = your_folder.is_none_or(|f| PERHAPS_THE_PROGRAMS.contains(&f));
+                self.folder(&entry.path(), if is_yours && weak { Some(&name) } else { your_folder });
             } else if info.is_file() {
                 self.size.files += 1;
                 self.size.bytes += if is_online_only(&info) { 0 } else { info.len() };
                 has_old |= !self.is_new(&info);
-                if self.looks_like_yours(&name, &info, in_your_folder) {
-                    self.user_file.get_or_insert_with(|| entry.file_name().to_string_lossy().into_owned());
+                if self.looks_like_yours(&name, &info, your_folder) {
+                    self.user_file.get_or_insert_with(|| entry.path());
                     if self.installed.is_some() {
                         yours.push(entry.path());
                     }
@@ -140,13 +153,14 @@ impl Walk<'_> {
         self.installed.is_none_or(|installed| after(info.modified(), installed) || after(info.created(), installed + Duration::from_secs(120)))
     }
 
-    fn looks_like_yours(&self, name: &str, info: &Metadata, in_your_folder: bool) -> bool {
+    fn looks_like_yours(&self, name: &str, info: &Metadata, your_folder: Option<&str>) -> bool {
         if info.len() == 0 || !self.is_new(info) {
             return false;
         }
         let is_database = ["pg_version", "ibdata1"].contains(&name);
         let end = name.rsplit_once('.').map_or("", |(_, end)| end);
-        in_your_folder || is_database || YOUR_FILES.contains(&end) || (self.is_own_place && self.own_ends.contains(end))
+        let is_old_settings = |folder: &str| PERHAPS_THE_PROGRAMS.contains(&folder) && SETTINGS_FILES.contains(&end);
+        your_folder.is_some_and(|f| !is_old_settings(f)) || is_database || YOUR_FILES.contains(&end) || (self.is_own_place && self.own_ends.contains(end))
     }
 
     /// What must stay when the program folder goes, or nothing if that is unclear.
@@ -175,7 +189,13 @@ pub struct Context<'a> {
     pub own_ends: &'a BTreeSet<String>,
     pub app_name: &'a str,
     pub publisher: &'a str,
+    /// The item was not there before the app was installed or removed.
+    pub arrived: bool,
     pub stop: &'a dyn Fn() -> bool,
+}
+
+fn is_long_ago(time: Option<SystemTime>) -> bool {
+    time.is_some_and(|t| t.elapsed().is_ok_and(|age| age > A_DAY))
 }
 
 pub fn look(item: &Item, kind: Option<Kind>, c: &Context) -> (Facts, Size) {
@@ -200,9 +220,11 @@ pub fn look(item: &Item, kind: Option<Kind>, c: &Context) -> (Facts, Size) {
             if info.is_dir() {
                 let (yours, new_folders) = Default::default();
                 let is_own_place = c.program_folder.is_some() || path.key().contains(r"\VIRTUALSTORE\");
-                let mut walk = Walk { size, user_file: None, yours, new_folders, own_ends: c.own_ends, is_own_place, odd: false, installed: c.program_folder, stop: c.stop };
-                walk.folder(path.as_str().as_ref(), false);
-                (size, facts.user_file) = (walk.size.clone(), walk.user_file.take());
+                let mut walk = Walk { size, user_file: None, newest: info.modified().ok(), yours, new_folders, own_ends: c.own_ends, is_own_place, odd: false, installed: c.program_folder, stop: c.stop };
+                walk.folder(path.as_str().as_ref(), None);
+                size = walk.size.clone();
+                facts.user_file = walk.user_file.take().map(|file| file.strip_prefix(path.as_str()).unwrap_or(&file).to_string_lossy().into_owned());
+                facts.rests = !size.partial && is_long_ago(walk.newest);
                 facts.is_empty = !walk.odd && size.files == 0 && !size.partial;
                 if c.program_folder.is_some()
                     && let Some(keeps) = walk.keeps(path)
@@ -214,13 +236,19 @@ pub fn look(item: &Item, kind: Option<Kind>, c: &Context) -> (Facts, Size) {
                 }
             } else {
                 size = Size { bytes: info.len(), files: 1, partial: false };
+                facts.rests = is_long_ago(info.modified().ok().max(info.created().ok()));
+                let end = path.name().rsplit_once('.').map_or("", |(_, end)| end).to_lowercase();
+                if c.places.is_temporary(item) && YOUR_FILES.contains(&end.as_str()) {
+                    facts.user_file = Some(path.name().into());
+                }
             }
         }
         Item::Key(key) => {
             let (presence, key) = from_key(Key::open(key));
             facts.presence = presence;
-            // In other places the names of the keys below may mean something.
-            let is_entry = Places::is_entry(item);
+            // In other places the names of the keys below may mean something, unless
+            // they came with the app as well.
+            let is_entry = Places::is_entry(item) || c.arrived;
             facts.is_empty = key.is_some_and(|k| (is_entry || k.names_checked() == (vec![], true)) && k.is_hollow());
         }
         Item::Value(key, name) => {
@@ -265,6 +293,31 @@ fn other_program(folder: &WinPath, c: &Context) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn old_settings_are_no_work_of_the_user() {
+        let folder = std::env::temp_dir().join(format!("look-settings-{}", std::process::id()));
+        let (places, ends) = (Places::default(), BTreeSet::new());
+        let context = Context {
+            places: &places, running: &[], program_folder: None, own_ends: &ends, app_name: "Foo", publisher: "", arrived: false, stop: &|| false,
+        };
+        let finds = |file: &str| {
+            let _ = std::fs::remove_dir_all(&folder);
+            let file = folder.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+            let (facts, _) = look(&Item::Folder(WinPath::parse(folder.to_str().unwrap()).unwrap()), None, &context);
+            assert!(!facts.rests && !facts.is_empty);
+            facts.user_file
+        };
+        for file in [r"Backups\user.123.cfg", r"Saved\Config\Windows\Manifest.ini", r"config\foo.json"] {
+            assert_eq!(finds(file), None, "{file}");
+        }
+        for file in [r"Backups\letter.txt", r"Saved\SaveGames\slot1.ini", r"Saved\saves\1.cfg", r"vault\foo.cfg", r"foo\plan.docx"] {
+            assert_eq!(finds(file).as_deref(), Some(file));
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Letters saved in the program folder, beside samples that came with the app.
     #[test]
     fn finds_the_users_files_in_a_program_folder() {
@@ -286,7 +339,7 @@ mod tests {
         let place = WinPath::parse(folder.to_str().unwrap()).unwrap();
         let (places, ends) = (Places::default(), BTreeSet::from(["foo".to_string()]));
         let context = |program_folder| Context {
-            places: &places, running: &[], program_folder, own_ends: &ends, app_name: "Foo", publisher: "", stop: &|| false,
+            places: &places, running: &[], program_folder, own_ends: &ends, app_name: "Foo", publisher: "", arrived: false, stop: &|| false,
         };
         let (facts, _) = look(&Item::Folder(place.clone()), None, &context(Some(old + Duration::from_secs(1))));
         let names: Vec<&str> = facts.keeps.iter().map(WinPath::name).collect();

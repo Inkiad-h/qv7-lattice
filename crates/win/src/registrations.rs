@@ -199,7 +199,7 @@ impl Reader<'_> {
 
     /// Only tells the identities, because `shortcuts` finds the files.
     fn numbered_shortcuts(&self) -> Found {
-        let of = |(id, target): (String, String)| Some((id, full_path(&target)?));
+        let of = |(id, target): (String, Option<String>)| Some((id, full_path(&target?)?));
         let known = crate::start_menu::read().into_iter().filter(|(id, _)| is_own_id(id)).filter_map(of);
         self.1.lock().unwrap_or_else(|e| e.into_inner()).extend(known);
         vec![]
@@ -682,6 +682,24 @@ pub fn read(folders: &Folders) -> (Found, Vec<(String, WinPath)>) {
     out.sort_by(|a, b| a.target.cmp(&b.target).then_with(|| a.item.cmp(&b.item)));
     out.dedup_by(|a, b| a.target == b.target && a.item == b.item);
     (out, reader.1.into_inner().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Only the identities that shortcuts carry now, with the program each one starts.
+/// Windows notices a new shortcut later than we do, and some apps make theirs when
+/// they are first started, so this is read again from time to time.
+pub fn links(folders: &Folders) -> Vec<(String, WinPath)> {
+    let reader = Reader(folders, Mutex::default());
+    let (r, none) = (&reader, &Targets::new());
+    run(vec![
+        Box::new(|| r.shortcuts()),
+        Box::new(|| r.numbered_shortcuts()),
+        Box::new(|| r.identities(Hive::Machine, none)),
+        Box::new(|| r.identities(Hive::User, none)),
+    ]);
+    let mut out = reader.1.into_inner().unwrap_or_else(|e| e.into_inner());
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// All registrations that lead into `folder`.

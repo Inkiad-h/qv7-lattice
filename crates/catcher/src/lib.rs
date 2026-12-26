@@ -29,6 +29,8 @@ const GOODBYE: Duration = Duration::from_secs(60);
 const ONE_INSTALL: Duration = Duration::from_secs(15 * 60);
 /// After this pause without any installer at work, a sign belongs to a new one.
 const ONE_BURST: Duration = Duration::from_secs(60);
+/// How long after saving the shortcuts are read once more.
+const LATER: Duration = Duration::from_secs(40);
 
 /// The signs of one installation: when they began, when the last one came, and
 /// whether an installer was at work then.
@@ -85,6 +87,7 @@ pub fn watch(store: &Store, changes: &mut Changes, setup: &Setup) {
     let mut read_at = Some(Duration::ZERO);
     let mut first_change = None;
     let mut burst: Option<Burst> = None;
+    let mut links_at: Option<Duration> = None;
     loop {
         let time = start.elapsed();
         let mut wait = None;
@@ -111,12 +114,25 @@ pub fn watch(store: &Store, changes: &mut Changes, setup: &Setup) {
                 action => {
                     if (setup.run)(&action) {
                         decider.done(&action, store.index(), start.elapsed());
+                        if matches!(action, Action::Save { .. }) {
+                            links_at = Some(start.elapsed() + LATER);
+                        }
                         // The next sign belongs to something new.
                         burst = None;
                     } else {
                         decider.failed(start.elapsed());
                     }
                 }
+            }
+        }
+        // Only when there is nothing better to do.
+        if let (Some(at), Some(longest)) = (links_at, wait) {
+            let time = start.elapsed();
+            if time >= at {
+                (setup.run)(&Action::Links);
+                links_at = None;
+            } else {
+                wait = Some(longest.min(at - time));
             }
         }
         match wait.map(|w| changes.wait(w)) {

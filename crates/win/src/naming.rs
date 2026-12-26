@@ -25,10 +25,19 @@ pub fn programs_in(folder: &Path) -> impl Iterator<Item = PathBuf> {
 
 /// The file names of the app's programs, under which Windows keeps notes.
 pub fn programs_of(app: &App) -> Vec<String> {
-    let below = app.folders.iter().flat_map(|f| list_folders(f).into_iter().take(50));
-    let folders = app.folders.iter().cloned().chain(below);
+    const MOST_FOLDERS: usize = 300;
+    let mut folders = app.folders.clone();
+    let (mut from, mut depth) = (0, 0);
+    // The outer folders first, because the main programs are there.
+    while from < folders.len() && folders.len() < MOST_FOLDERS && depth < 4 {
+        let to = folders.len();
+        let below: Vec<WinPath> = folders[from..to].iter().flat_map(list_folders).take(MOST_FOLDERS - to).collect();
+        folders.extend(below);
+        (from, depth) = (to, depth + 1);
+    }
+    let folders = folders.into_iter();
     let names = folders.flat_map(|f| programs_in(f.as_str().as_ref()).filter_map(|p| Some(p.file_name()?.to_str()?.to_string())).collect::<Vec<_>>());
-    let mut out: Vec<String> = names.filter(|n| !n.to_lowercase().starts_with("unins")).take(60).collect();
+    let mut out: Vec<String> = names.filter(|n| !n.to_lowercase().starts_with("unins")).take(80).collect();
     out.sort();
     out.dedup();
     out
@@ -203,10 +212,10 @@ pub fn made_at(path: &Path) -> Option<u64> {
     u64::try_from(made.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
-/// True for identities such as `Maker.App` and `Maker.App.Client`.
+/// True for identities such as `Maker.App`, `Maker.App.Client` and `App`.
 fn names_app(known: &Known, id: &str) -> bool {
     let is_path = id.contains(['\\', '!', '/']);
-    !is_path && id.contains('.') && id.split('.').any(|part| known.names.iter().any(|n| exactly_named(part, n)))
+    !is_path && id.split('.').any(|part| known.names.iter().any(|n| exactly_named(part, n)))
 }
 
 /// Start history under an identity such as `Maker.App`, which the program chose

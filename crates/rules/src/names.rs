@@ -40,7 +40,7 @@ fn without(name: &str, extra: &[&[&str]]) -> String {
     };
     let words: Vec<String> = name
         .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '-' | '_' | ','))
-        .filter(|w| !w.is_empty() && !is_version(w) && !extra.iter().any(|list| list.contains(&w.to_lowercase().as_str())))
+        .filter(|w| !w.is_empty() && !is_version(w) && !extra.iter().any(|list| list.contains(&letters(w).as_str())))
         .map(letters)
         .filter(|w| !w.is_empty())
         .collect();
@@ -51,6 +51,34 @@ fn without(name: &str, extra: &[&[&str]]) -> String {
 pub fn same_name(a: &str, b: &str) -> bool {
     let (a, b) = (name_without_version(a), name_without_version(b));
     !a.is_empty() && a.replace(' ', "") == b.replace(' ', "")
+}
+
+/// What makers add to their name for the law or to sound bigger.
+const LEGAL: &[&str] = &[
+    "ab", "ag", "bv", "bvba", "co", "company", "corp", "corporation", "foundation", "gmbh", "group", "inc", "international", "kg", "limited",
+    "llc", "ltd", "oy", "plc", "project", "pty", "sa", "sarl", "sas", "software", "srl", "team", "technologies", "technology",
+];
+
+/// True for "Foo Software" and "Foo, Inc.", which are the same maker.
+pub fn same_maker(a: &str, b: &str) -> bool {
+    let plain = |name| without(name, &[TECHNICAL, LEGAL]).replace(' ', "");
+    let (a, b) = (plain(a), plain(b));
+    !is_general(&a) && a == b
+}
+
+/// Leftovers in the folder for temporary files that installers of the usual kinds
+/// make while they run, and that nobody needs once they have ended.
+pub fn is_of_an_installer(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let is_hex = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_hexdigit());
+    let between = |start: &str, end: &str| name.strip_prefix(start).and_then(|rest| rest.strip_suffix(end));
+    // Inno Setup, NSIS, Advanced Installer, Squirrel, Windows Installer and the
+    // installer of Microsoft's C++ files.
+    let inno = ["is-", "iu-", "_iu"].iter().any(|start| between(start, ".tmp").is_some_and(|mid| mid.len() >= 4));
+    let nsis = between("~nsu", ".tmp").is_some_and(|mid| mid.len() <= 2)
+        || between("ns", ".tmp").is_some_and(|mid| mid.is_char_boundary(1) && mid.len() >= 3 && is_hex(&mid[1..]));
+    let other = [("del", ".tmp"), ("msi", ".log"), ("msi", ".tmp")].iter().any(|(start, end)| between(start, end).is_some_and(|mid| mid.len() >= 3 && is_hex(mid)));
+    inno || nsis || other || between("squirrel", ".log").is_some() || name.starts_with("dd_vcredist")
 }
 
 /// True when the names are the same apart from version numbers. Unlike
@@ -69,7 +97,7 @@ pub fn starts_with_name(text: &str, name: &str) -> bool {
 
 /// True for a folder named after the maker, such as `Adobe`, and not after the app.
 pub fn is_makers_name(folder: &str, app: &crate::App) -> bool {
-    let is_makers = same_name(folder, &app.publisher) || starts_with_name(&app.publisher, folder) || starts_with_name(&app.name, folder);
+    let is_makers = same_name(folder, &app.publisher) || same_maker(folder, &app.publisher) || starts_with_name(&app.publisher, folder) || starts_with_name(&app.name, folder);
     is_makers && !same_name(folder, &app.name)
 }
 
@@ -101,7 +129,22 @@ mod tests {
         let app = |name: &str, publisher: &str| crate::App { name: name.into(), publisher: publisher.into(), ..Default::default() };
         assert!(is_makers_name("Adobe", &app("Adobe Photoshop 2026", "Adobe Inc.")));
         assert!(!is_makers_name("Blender", &app("Blender 5", "Blender")));
+        assert!(is_makers_name("Foo Software", &app("Bar", "Foo, Inc.")));
+        assert!(same_maker("Foo Software Inc.", "FOO") && same_maker("The Foo Project", "the foo team"));
+        assert!(!same_maker("Foo Labs", "Foo") && !same_maker("Software", "Software Inc.") && !same_maker("", ""));
     }
+
+    #[test]
+    fn what_installers_leave_in_the_temporary_folder() {
+        for name in [
+            "is-1FCLA.tmp", "is-FIRH2JRCH4-uninstall.tmp", "_iu14D2N.tmp", "iu-14D2N.tmp", "~nsu1.tmp", "~nsuA.tmp", "nsz8E73.tmp", "DEL913B.tmp",
+            "MSI5293a.LOG", "Squirrel-Uninstall.log", "SquirrelSetup.log", "dd_vcredist_x86_20261226103314.log",
+        ] {
+            assert!(is_of_an_installer(name), "{name}");
+        }
+        for name in ["is-this-mine.txt", "notes.tmp", "ns.tmp", "nsé1.tmp", "del.tmp", "delete me.tmp", "msi manual.log", "~nsu", "build-1"] {
+            assert!(!is_of_an_installer(name), "{name}");
+        }    }
 
     #[test]
     fn exact_names() {
