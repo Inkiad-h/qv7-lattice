@@ -39,6 +39,9 @@ struct Report {
     #[serde(default)]
     trial: Option<Trial>,
     log: String,
+    /// What was there before the app and is gone now, whoever removed it.
+    #[serde(default)]
+    vanished: Vec<String>,
 }
 
 /// What a registry entry holds, to understand why it was missed.
@@ -158,7 +161,24 @@ fn shortcuts(folders: &Folders) -> BTreeSet<PathBuf> {
     out
 }
 
-fn test(package: &str, tools: &Path, work: &Path) -> Report {
+/// Another uninstaller does the uninstalling and the cleaning. What it said is returned.
+fn ask_rival(package: &str, apps: &[Installed], work: &Path) -> String {
+    // Without this, it would list the package manager's copy as a second app.
+    for entry in std::fs::read_dir(r"C:\ProgramData\chocolatey\lib").into_iter().flatten().flatten() {
+        let (name, package) = (entry.file_name().to_string_lossy().to_lowercase(), package.to_lowercase());
+        if name.starts_with(package.split('.').next().unwrap_or(&package)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    let names: Vec<&str> = apps.iter().map(|a| a.app.name.as_str()).collect();
+    let mut run = Command::new("powershell");
+    run.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", r"crates\lab\rival\run.ps1", "-Names", &names.join("|"), "-Work"]).arg(work);
+    let said = run.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    println!("{said}");
+    said
+}
+
+fn test(package: &str, tools: &Path, work: &Path, rival: bool) -> Report {
     let mut report = Report { package: package.into(), ..Default::default() };
     let folders = Folders::find();
     let catcher = tools.join("ocd-catcher.exe");
@@ -174,24 +194,27 @@ fn test(package: &str, tools: &Path, work: &Path) -> Report {
     }
     let old_apps: BTreeSet<String> = installed(&folders).into_iter().map(|i| i.app.id).collect();
     let old_links = shortcuts(&folders);
-    let Ok(watching) = Command::new(&catcher).arg("--in").arg(&data).spawn() else {
+    let watching = if rival { None } else { Command::new(&catcher).arg("--in").arg(&data).spawn().ok() };
+    if watching.is_none() && !rival {
         report.problem = "the catcher did not start".into();
         return report;
-    };
+    }
     // The first program started from the desktop makes Windows set up its own
     // Store apps. Let that happen before we look.
     if let Some(link) = old_links.iter().find(|l| l.to_string_lossy().contains("Character Map")).or(old_links.first()) {
         open(link);
     }
     std::thread::sleep(Duration::from_secs(75));
-    if wait_for(60, || (!store.index().is_empty()).then_some(())).is_none() {
+    if !rival && wait_for(60, || (!store.index().is_empty()).then_some(())).is_none() {
         report.problem = "the catcher saved nothing".into();
     }
     let time = Instant::now();
     let before = snapshot::take(&folders);
     println!("{} things before, listed in {:.0} s", before.len(), time.elapsed().as_secs_f64());
 
-    let _ = Command::new(tools.join("ocd.exe")).arg("time").status();
+    if !rival {
+        let _ = Command::new(tools.join("ocd.exe")).arg("time").status();
+    }
 
     let mut apps: Vec<Installed> = Vec::new();
     // "nothing" shows what changes on the machine without any app.
@@ -214,11 +237,14 @@ fn test(package: &str, tools: &Path, work: &Path) -> Report {
     if !apps.is_empty() {
         use_app(&folders, &old_links, &apps);
         let is_saved = || ids.iter().all(|id| store.known(id).is_some()).then_some(());
-        if wait_for(180, is_saved).is_none() {
+        if !rival && wait_for(180, is_saved).is_none() {
             report.problem = "the catcher did not save the new app in time".into();
         }
         let mut last = Instant::now();
-        for app in &apps {
+        if rival {
+            report.log = ask_rival(package, &apps, work);
+        }
+        for app in apps.iter().filter(|_| !rival) {
             let Some((kind, command)) = quiet_uninstall(app, &folders) else { continue };
             println!("uninstalling {}: {command}", app.app.name);
             report.installer = kind;
@@ -228,7 +254,7 @@ fn test(package: &str, tools: &Path, work: &Path) -> Report {
             }
         }
         let is_gone = || installed(&folders).iter().all(|i| !ids.contains(&i.app.id)).then_some(());
-        if wait_for(30, is_gone).is_none() {
+        if !rival && wait_for(30, is_gone).is_none() {
             // Every uninstaller has its own word for "silent". The package knows it.
             println!("still there, asking the package manager");
             report.installer += ", by package";
@@ -241,7 +267,9 @@ fn test(package: &str, tools: &Path, work: &Path) -> Report {
         }
         // It forgets an app when it has been checked.
         let is_checked = || store.index().iter().all(|i| !ids.contains(&i.app.id)).then_some(());
-        if report.problem.is_empty() && wait_for(660, is_checked).is_some() {
+        if rival {
+            // Nobody else looks for leftovers.
+        } else if report.problem.is_empty() && wait_for(660, is_checked).is_some() {
             // An uninstall taken for an update is also forgotten, but never checked.
             let took = last.elapsed().as_secs_f64();
             // It writes its diary right after forgetting the app.
@@ -268,15 +296,17 @@ fn test(package: &str, tools: &Path, work: &Path) -> Report {
         Source::Store { family } => family.rsplit_once('_').map(|(name, hash)| (name.into(), hash.into())),
         _ => None,
     }).collect();
+    report.vanished = before.iter().filter(|i| after.binary_search(i).is_err() && !snapshot::is_known_noise(i)).map(ToString::to_string).collect();
     report.score = score::score(&before, &after, &report.found, &packages);
     if let Some(app) = nasty {
         report.facts = score::check_facts((app.facts)(&nasty::Places::find()), &after, &report.found);
-        if report.problem.is_empty() && report.facts.iter().any(|f| !f.exists) {
+        if !rival && report.problem.is_empty() && report.facts.iter().any(|f| !f.exists) {
             report.problem = "the made-up app did not leave all it should".into();
         }
     }
     let unticked = report.found.iter().filter(|f| !f.verdict.ticked).map(|f| &f.item);
     report.contents = report.score.missed_items.iter().chain(unticked).filter_map(content).collect();
+    let Some(watching) = watching else { return report };
     let _ = Command::new(&catcher).arg("--stop").status();
     finish(watching, 15);
     if report.problem.is_empty() && !remains.is_empty() {
@@ -370,19 +400,21 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["test", package, tools, work] => {
+        [mode @ ("test" | "rival"), package, tools, work] => {
             if !is_throw_away_machine() {
                 eprintln!("The lab installs and removes apps. It only runs on GitHub's own machines.");
                 std::process::exit(2);
             }
-            let report = test(package, Path::new(tools), Path::new(work));
+            let report = test(package, Path::new(tools), Path::new(work), *mode == "rival");
             print!("{}", summary(std::slice::from_ref(&report)));
             println!("{}", report.log);
             let text = serde_json::to_vec(&report).expect("a report can always be written");
-            std::fs::write(Path::new(work).join(format!("report-{package}.json")), text).expect("the report could not be saved");
+            std::fs::write(Path::new(work).join(format!("{}-{package}.json", if *mode == "rival" { "rival" } else { "report" })), text).expect("the report could not be saved");
         }
         ["summary", folder] => {
-            let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+            let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path())
+                // The other uninstaller's results are compared, not added.
+                .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rival-")));
             let mut reports: Vec<Report> = files.filter_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()).collect();
             reports.sort_by(|a, b| a.package.cmp(&b.package));
             print!("{}", summary(&reports));

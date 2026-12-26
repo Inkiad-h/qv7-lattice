@@ -22,6 +22,9 @@ pub struct Score {
     pub places_shown: f64,
     #[serde(default)]
     pub places_ticked: f64,
+    /// Each thing left, and what is in it. To compare with another uninstaller.
+    #[serde(default)]
+    pub units: Vec<(String, Vec<String>)>,
     pub missed: Vec<String>,
     /// The same, to look into them.
     #[serde(skip)]
@@ -78,6 +81,7 @@ pub fn score(before: &[Item], after: &[Item], found: &[Found], packages: &[(Stri
         let ends: Vec<&&&Item> = inside.iter().filter(|i| !inside.iter().any(|o| o != *i && i.covers(o))).collect();
         let part = |ticked: bool| ends.iter().filter(|i| covered(i, ticked)).count() as f64 / ends.len().max(1) as f64;
         let (seen, ticked) = (part(false), part(true));
+        score.units.push((root.to_string(), ends.iter().map(|i| i.to_string()).collect()));
         places.entry(place_of(&root)).or_default().push((seen, ticked));
         score.left += 1;
         score.shown += seen;

@@ -6,6 +6,10 @@ on:
       apps:
         description: Chocolatey packages, separated by spaces. Empty means all in crates/lab/apps.txt
         default: ""
+      rival:
+        description: Also let another uninstaller do the same
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -36,10 +40,12 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 15
+      max-parallel: 18
       matrix:
         app: ${{ fromJson(needs.build.outputs.apps) }}
+        mode: ${{ fromJson(inputs.rival && '["test","rival"]' || '["test"]') }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: programs
@@ -49,16 +55,23 @@ jobs:
         env:
           OCD_LAB: "yes"
           APP: ${{ matrix.app }}
+          MODE: ${{ matrix.mode }}
         run: |
           New-Item -ItemType Directory work | Out-Null
-          & programs\ocd-lab.exe test $env:APP programs work
+          & programs\ocd-lab.exe $env:MODE $env:APP programs work
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: report-${{ matrix.app }}
-          path: work/report-*.json
+          name: ${{ matrix.mode == 'rival' && 'rival' || 'report' }}-${{ matrix.app }}
+          path: work/r*-*.json
           retention-days: 30
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.mode == 'rival'
+        with:
+          name: shots-${{ matrix.app }}
+          path: shots
+          retention-days: 3
   summary:
     needs: [build, app]
     if: always() && needs.build.result == 'success'
