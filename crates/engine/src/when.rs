@@ -144,6 +144,12 @@ impl Day {
         }
     }
 
+    /// `May`, or `May 2024` when that was another year.
+    pub fn in_month(self) -> String {
+        let year = self.parts().0;
+        if year == Day::today().parts().0 { self.month().into() } else { format!("{} {year}", self.month()) }
+    }
+
     /// Whole months since then.
     pub fn months_ago(self) -> i32 {
         let ((y, m, d), (year, month, day)) = (self.parts(), Day::today().parts());

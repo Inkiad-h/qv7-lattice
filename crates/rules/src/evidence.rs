@@ -67,6 +67,11 @@ pub enum Evidence {
     NameInProgram,
 }
 
+/// How the reasons for something of an app begin that is gone for a long time.
+pub const PROGRAM_GONE: &str = "Its program is gone";
+/// Why a link that leads nowhere may go.
+pub const LINK_GONE: [&str; 3] = ["It points to a program that is gone.", "The file it starts is gone.", "It belongs to a program that is gone."];
+
 /// The last reason of a folder whose whole content goes.
 pub const ALL_INSIDE_GOES: &str = "Everything in it goes too.";
 
@@ -83,7 +88,7 @@ impl Evidence {
     /// True when this reason speaks for the item being the app's, false when it
     /// warns of something.
     pub fn is_for(reason: &str) -> bool {
-        reason == ALL_INSIDE_GOES || Self::ALL.iter().any(|e| e.sentence() == reason)
+        reason == ALL_INSIDE_GOES || reason.starts_with(PROGRAM_GONE) || LINK_GONE.contains(&reason) || Self::ALL.iter().any(|e| e.sentence() == reason)
     }
 
     pub fn strength(self) -> Strength {

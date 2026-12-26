@@ -200,6 +200,7 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("07-nothing-found", (1120., 740.), false),
     ("08-leftovers", (1120., 740.), false),
     ("09-leftovers-empty", (1120., 740.), false),
+    ("10-older-apps", (1120., 740.), false),
     ("11-history", (1120., 740.), false),
     ("12-free-space", (1120., 740.), false),
     ("13-settings", (1120., 1000.), false),
@@ -259,6 +260,23 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
         "09" => {
             shell.route = Route::Leftovers;
             shell.waiting.clear();
+        }
+        "10" => {
+            let link = |item, name: &str, why| line(item, Sort::DeadLinks, name, why, 0., true);
+            let links = vec![
+                link(folder(r"C:\ProgramData\Start Menu\Paper Lamp"), "Start menu: Paper Lamp", rules::LINK_GONE[0]),
+                link(value(r"Software\Run", "Lamp Helper"), "Starts with Windows: Lamp Helper", rules::LINK_GONE[1]),
+                link(value(r"Software\Classes", "Old Viewer"), "Open with: Old Viewer", rules::LINK_GONE[2]),
+            ];
+            let check = vec![
+                line(folder(r"C:\Users\Ana\AppData\Local\OldViewer"), Sort::Settings, r"AppData\Local\OldViewer", "Its program is gone, and nothing has changed in it since March.", 112.6, false),
+                line(folder(r"C:\ProgramData\Paper Lamp"), Sort::Program, r"C:\ProgramData\Paper Lamp", "Its program is gone, and nothing has changed in it since May.", 48.2, false),
+            ];
+            let section = Section { id: "older apps".into(), app: "Older apps".into(), safe: vec![Group { sort: Sort::DeadLinks, lines: links }], check, ..Default::default() };
+            let mut f = flow(Stage::Review, vec![section]);
+            (f.from, f.name, f.is_older) = (Route::Leftovers, "Older apps".into(), true);
+            f.open.insert((0, Sort::DeadLinks));
+            set(shell, f);
         }
         "11" => shell.route = Route::History,
         "12" => (shell.route, shell.over) = (Route::History, Some(Over::FreeSpace)),

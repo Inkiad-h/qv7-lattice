@@ -7,7 +7,7 @@ permissions:
 jobs:
   walk:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v5
@@ -24,7 +24,7 @@ jobs:
           OCD_ADMIN: ${{ github.workspace }}\target\debug\ocd-admin.exe
         run: |
           winget --version
-          cargo test --locked -p engine --test whole_way -- --ignored --nocapture
+          cargo test --locked -p engine --test whole_way -- --ignored --nocapture --test-threads=1
           $code = $LASTEXITCODE
           Get-ChildItem "$env:LOCALAPPDATA\OCD" -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 220
           Get-Content "$env:LOCALAPPDATA\OCD\catcher.log" -ErrorAction SilentlyContinue

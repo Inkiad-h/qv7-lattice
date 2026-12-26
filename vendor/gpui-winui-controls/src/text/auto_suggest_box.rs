@@ -270,6 +270,8 @@ pub struct AutoSuggestBox {
     max_width: Option<f32>,
     accessibility_label: Option<SharedString>,
     keyboard_accelerators: Vec<KeyboardAccelerator>,
+    // OCD: lets a program put the cursor in here.
+    focus_request: Option<Rc<std::cell::Cell<bool>>>,
     on_text_changed: Option<TextChanged>,
     on_suggestion_chosen: Option<SuggestionChosen>,
     on_query_submitted: Option<QueryHandler>,
@@ -292,6 +294,7 @@ impl AutoSuggestBox {
             max_width: None,
             accessibility_label: None,
             keyboard_accelerators: Vec::new(),
+            focus_request: None,
             on_text_changed: None,
             on_suggestion_chosen: None,
             on_query_submitted: None,
@@ -365,6 +368,13 @@ impl AutoSuggestBox {
     /// Sets the accessible name (`AutomationProperties.Name`).
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// OCD: when this is true, the box takes the focus the next time it is drawn, and
+    /// sets it back to false.
+    pub fn focus_request(mut self, request: Rc<std::cell::Cell<bool>>) -> Self {
+        self.focus_request = Some(request);
         self
     }
 
@@ -464,6 +474,9 @@ impl RenderOnce for AutoSuggestBox {
             window,
             cx,
         );
+        if self.focus_request.as_ref().is_some_and(|request| request.replace(false)) {
+            focus.focus(window, cx);
+        }
         let focused = focus.is_focused(window);
         let open = focused && model.read(cx).open && !self.suggestions.is_empty() && !self.disabled;
         let style = FieldStyle::new(

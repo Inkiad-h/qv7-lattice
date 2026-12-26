@@ -6,6 +6,7 @@ mod apps_page;
 mod badge;
 mod flow_page;
 mod jobs;
+mod keys;
 mod look;
 mod other_pages;
 #[cfg(feature = "show")]
@@ -27,9 +28,9 @@ fn titlebar() -> Option<TitlebarOptions> {
 }
 
 /// Opens the large window and then does something with it.
-fn open_large(cx: &mut App, then: impl FnOnce(WindowHandle<Root>, Entity<Shell>, &mut App) + 'static) {
+fn open_large(cx: &mut App, place: Option<engine::keep::Place>, then: impl FnOnce(WindowHandle<Root>, Entity<Shell>, &mut App) + 'static) {
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1120.), px(740.)), cx))),
+        window_bounds: Some(place::where_it_was(place, cx).unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1120.), px(740.)), cx)))),
         window_min_size: Some(size(px(500.), px(500.))),
         titlebar: titlebar(),
         // It is shown when its first picture is ready, so that nothing flashes.
@@ -67,7 +68,7 @@ fn main() {
         gpui_winui::init(cx);
         let mut args = std::env::args().skip(1);
         let folder = args.next().unwrap_or_else(|| "pictures".into());
-        open_large(cx, move |root, shell, cx| photo::run(root, shell, folder.into(), args.collect(), cx));
+        open_large(cx, None, move |root, shell, cx| photo::run(root, shell, folder.into(), args.collect(), cx));
     });
 }
 
@@ -130,8 +131,20 @@ fn run_large(work: Option<engine::Work>, files: Vec<std::path::PathBuf>) {
     gpui_platform::application().run(|cx: &mut App| {
         gpui_winui::init(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        open_large(cx, move |root, shell, cx| {
-            shell.update(cx, |shell, cx| shell.begin(work, cx));
+        let shelf = work.as_ref().map(|w| w.shelf.clone());
+        open_large(cx, shelf.as_ref().and_then(|s| s.place()), move |root, shell, cx| {
+            let _ = root.update(cx, |_, window, cx| {
+                window.on_window_should_close(cx, move |window, _| {
+                    if let Some(shelf) = &shelf {
+                        shelf.save_place(place::now(window));
+                    }
+                    true
+                })
+            });
+            shell.update(cx, |shell, cx| {
+                shell.begin(work, cx);
+                shell.watch_keys(cx);
+            });
             let _ = root.update(cx, |_, window, cx| shell.update(cx, |shell, cx| shell.watch_window(window, cx)));
             shell.update(cx, |shell, cx| shell.show_files(files, cx));
             let (send, calls) = async_channel::unbounded();

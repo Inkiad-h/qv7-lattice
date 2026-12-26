@@ -2,7 +2,7 @@
 use crate::look::{self, color};
 use crate::state::*;
 use engine::{Again, App as Installed, Listed, Work, app};
-use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, MouseButton, NavigationDirection, Render, SharedString, Window, div, prelude::*, px};
 use gpui_winui::icons::glyphs;
 use gpui_winui::theme::keys;
 use gpui_winui::{
@@ -10,7 +10,9 @@ use gpui_winui::{
     set_requested_theme,
 };
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// How much room there is.
@@ -43,6 +45,8 @@ pub struct Shell {
     pub is_undoing: bool,
     pub over: Option<Over>,
     pub scroll: gpui_winui::ScrollViewHandle,
+    /// The search takes the cursor the next time it is drawn.
+    pub wants_search: Rc<Cell<bool>>,
 }
 
 impl Shell {
@@ -66,6 +70,7 @@ impl Shell {
             is_undoing: false,
             over: None,
             scroll: gpui_winui::ScrollViewHandle::new(),
+            wants_search: Rc::default(),
         }
     }
 
@@ -166,6 +171,7 @@ impl Shell {
             .placeholder("Search apps")
             .query_icon(glyphs::SEARCH)
             .accessibility_label("Search apps")
+            .focus_request(self.wants_search.clone())
             .on_text_changed(move |text, _, _, cx| {
                 let text = text.clone();
                 this.update(cx, |this, cx| {
@@ -329,6 +335,11 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, _, cx| {
+                if this.route != Route::Welcome {
+                    this.go_back(cx);
+                }
+            }))
             .child(self.title_bar(window, cx))
             .child(div().flex_1().min_h_0().child(main))
             .children(self.search_in_bar(window, cx))

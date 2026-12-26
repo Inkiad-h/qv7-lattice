@@ -50,6 +50,9 @@ pub struct Remains {
     /// Its own uninstaller does not work, so all of it is in here.
     #[serde(default)]
     pub is_installed: bool,
+    /// Remains of several apps that are gone for a long time, found by looking for them.
+    #[serde(default)]
+    pub is_older: bool,
 }
 
 impl Review {
@@ -62,6 +65,15 @@ impl Review {
 
 pub struct Store {
     folder: PathBuf,
+}
+
+/// Our own notes and what we keep for Undo. They change while others are removed, so
+/// they would look like something new.
+fn is_ours(folders: &Folders, item: &Item) -> bool {
+    let Some(path) = item.path() else { return false };
+    let own = folders.local.iter().chain(&folders.program_data).filter_map(|f| f.join(crate::NAME));
+    let elsewhere = WinPath::parse(&format!(r"{}\{} removed", &path.as_str()[..2], crate::NAME));
+    own.chain(elsewhere).any(|o| path.is_same_or_inside(&o))
 }
 
 /// A short file name for an app's id, which is the same in every version.
@@ -255,11 +267,11 @@ impl Store {
             known.claims.extend(last);
             known.add_links(&links);
             let mut found = pc.check(&known, &|| false);
-            found.retain(|f| f.verdict.rating < Rating::Unknown);
+            found.retain(|f| f.verdict.rating < Rating::Unknown && !is_ours(&pc.folders, &f.item));
             found.retain(|f| !apps.iter().flat_map(|a| &a.found).any(|other| other.item == f.item));
             if !found.is_empty() {
                 let related = pc.related(&known);
-                apps.push(Remains { known, found, related, is_installed: false });
+                apps.push(Remains { known, found, related, is_installed: false, is_older: false });
             }
         }
         let file = if apps.is_empty() { None } else { Some(self.write_review(apps, &gone.concat())?) };
@@ -284,12 +296,21 @@ impl Store {
         let pc = pc.without(id);
         known.add_links(&pc.links);
         let mut found = pc.check(&known, &|| false);
-        found.retain(|f| f.verdict.rating < Rating::Unknown);
+        found.retain(|f| f.verdict.rating < Rating::Unknown && !is_ours(&pc.folders, &f.item));
         if found.is_empty() {
             return Ok(None);
         }
         let related = pc.related(&known);
-        self.write_review(vec![Remains { known, found, related, is_installed: true }], id).map(Some)
+        self.write_review(vec![Remains { known, found, related, is_installed: true, is_older: false }], id).map(Some)
+    }
+
+    /// Keeps what a search for remains of older apps found. Only the last one is
+    /// kept, and it does not wait for an answer like the others.
+    pub fn keep_older(&self, known: Known, found: Vec<Found>) -> io::Result<PathBuf> {
+        let made = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let path = self.folder.join("older.json");
+        write(&path, &Review { made, apps: vec![Remains { known, found, related: vec![], is_installed: false, is_older: true }] })?;
+        Ok(path)
     }
 
     pub fn review(path: &Path) -> Option<Review> {

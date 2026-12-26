@@ -516,7 +516,31 @@ impl Shell {
         }
     }
 
-    pub fn look_for_older(&mut self, _cx: &mut Context<Self>) {}
+    /// Looks for remains of apps that are gone for a long time.
+    pub fn look_for_older(&mut self, cx: &mut Context<Self>) {
+        self.go(Route::Leftovers, cx);
+        let (number, stop) = self.open_flow("Older apps".into(), vec![], Stage::Looking { files: 0, entries: 0 }, vec![], cx);
+        if let Some(flow) = &mut self.flow {
+            flow.is_older = true;
+        }
+        self.work(
+            cx,
+            move |work| work.look_for_older(&stop),
+            move |this, result, cx| {
+                let Some(flow) = this.flow_of(number) else { return };
+                flow.stage = match result {
+                    Ok(Some(left)) => {
+                        flow.take(vec![left], false);
+                        flow.open.insert((0, engine::Sort::DeadLinks));
+                        Stage::Review
+                    }
+                    Ok(None) => Stage::NothingLeft,
+                    Err(why) => Stage::Failed(sentence(&why)),
+                };
+                cx.notify();
+            },
+        );
+    }
 
     /// Removes everything that is ticked, or only that of one section.
     pub fn remove_ticked(&mut self, section: Option<usize>, cx: &mut Context<Self>) {
@@ -613,7 +637,7 @@ impl Shell {
         let Some(flow) = &self.flow else { return };
         flow.stop.store(true, Ordering::Relaxed);
         // Removing and the queue end by themselves, after what they are doing.
-        if matches!(flow.stage, Stage::Saving | Stage::Uninstalling { .. }) {
+        if flow.is_older && matches!(flow.stage, Stage::Looking { .. }) || matches!(flow.stage, Stage::Saving | Stage::Uninstalling { .. }) {
             self.leave_flow(cx);
         }
         cx.notify();

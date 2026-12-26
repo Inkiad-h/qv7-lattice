@@ -39,6 +39,9 @@ const COPY: Duration = Duration::from_secs(3);
 /// After the app is gone, another installer somewhere may still be at work. It is
 /// most likely not ours.
 const OTHERS: Duration = Duration::from_secs(60);
+/// Some uninstallers never end after their work, for example because they show a last
+/// page. When no file of the app has gone for this long, that is not waited for.
+const CALM: Duration = Duration::from_secs(30);
 
 /// A program that we started.
 pub struct Started(HANDLE);
@@ -183,9 +186,18 @@ fn hands_over(uninstall: &str) -> bool {
     ["steam://", "com.epicgames.launcher://", "/command=uninstall"].iter().any(|w| text.contains(w))
 }
 
+/// False for programs that an uninstaller only opens, such as the browser with a
+/// page that asks why. They can stay open for hours.
+fn is_part_of_it(file: &WinPath, uninstaller: Option<&WinPath>, app: &Installed, folders: &Folders) -> bool {
+    let own = app.app.folders.iter().chain(&folders.places.temp).any(|f| file.is_inside(f));
+    let beside = uninstaller.and_then(WinPath::parent).is_some_and(|f| file.is_inside(&f));
+    let of_windows = folders.places.windows.iter().any(|f| file.is_inside(f)) && !file.name().eq_ignore_ascii_case("explorer.exe");
+    own || beside || of_windows
+}
+
 /// Everything that was started by something in `family`, and still runs. A number
 /// can be used again, so the name must fit as well.
-fn with_children(family: &mut HashMap<u32, String>) -> bool {
+fn with_children(family: &mut HashMap<u32, String>, is_part: &dyn Fn(&processes::Process) -> bool) -> bool {
     let all = processes::list();
     loop {
         let new: Vec<_> = all.iter().filter(|p| family.contains_key(&p.parent) && !family.contains_key(&p.id)).map(|p| (p.id, p.name.clone())).collect();
@@ -194,7 +206,7 @@ fn with_children(family: &mut HashMap<u32, String>) -> bool {
         }
         family.extend(new);
     }
-    all.iter().any(|p| family.get(&p.id).is_some_and(|name| *name == p.name))
+    all.iter().any(|p| family.get(&p.id).is_some_and(|name| *name == p.name) && is_part(p))
 }
 
 /// The command that Windows Settings would start.
@@ -226,10 +238,11 @@ pub fn uninstall(app: &Installed, folders: &Folders, stop: &AtomicBool) -> Resul
         Err(Problem::NeedsAdmin) => return Ok(End::StillInstalled),
         Err(problem) => return Err(problem.sentence()),
     };
-    Ok(wait(app, started, hands_over(uninstall), stop))
+    let is_part = |p: &processes::Process| processes::file_of(p.id).is_none_or(|file| is_part_of_it(&file, Some(&program), app, folders));
+    Ok(wait(app, started, hands_over(uninstall), &is_part, stop))
 }
 
-fn wait(app: &Installed, started: Option<Started>, is_passed_on: bool, stop: &AtomicBool) -> End {
+fn wait(app: &Installed, started: Option<Started>, is_passed_on: bool, is_part: &dyn Fn(&processes::Process) -> bool, stop: &AtomicBool) -> End {
     let mut family: HashMap<u32, String> = HashMap::new();
     if let Some(one) = &started {
         let id = one.id();
@@ -239,12 +252,13 @@ fn wait(app: &Installed, started: Option<Started>, is_passed_on: bool, stop: &At
     }
     let itself = format!("{NAME}-window.exe").to_lowercase();
     let (mut last_seen, mut gone_since, mut code) = (Instant::now(), None, None);
+    let (mut files, mut looked, mut calm_since) = (0, None::<Instant>, Instant::now());
     loop {
         if stop.load(Ordering::Relaxed) {
             return End::Stopped;
         }
         code = code.or_else(|| started.as_ref()?.ended());
-        let is_own = with_children(&mut family) || (started.is_some() && code.is_none());
+        let is_own = with_children(&mut family, is_part) || (started.is_some() && code.is_none());
         let is_other = !is_own && processes::installer_at_work(&[], &itself);
         if is_own || is_other {
             last_seen = Instant::now();
@@ -257,7 +271,16 @@ fn wait(app: &Installed, started: Option<Started>, is_passed_on: bool, stop: &At
             }
         } else {
             let since = *gone_since.get_or_insert_with(Instant::now);
-            if is_quiet || (!is_own && since.elapsed() > OTHERS) {
+            let is_late = since.elapsed() > OTHERS;
+            if is_late && looked.is_none_or(|t| t.elapsed() > CALM / 3) {
+                let now = crate::measure::files(&app.app.folders);
+                if now != files || looked.is_none() {
+                    (files, calm_since) = (now, Instant::now());
+                }
+                looked = Some(Instant::now());
+            }
+            let is_calm = looked.is_some() && calm_since.elapsed() > CALM;
+            if is_quiet || (is_late && (!is_own || is_calm)) {
                 return if code.is_some_and(|c| RESTART.contains(&c)) { End::NeedsRestart } else { End::Gone };
             }
         }
@@ -344,7 +367,21 @@ mod tests {
     }
 
     #[test]
+    fn a_goodbye_page_is_not_waited_for() {
+        let folders = Folders::find();
+        let path = |p: &str| WinPath::parse(p).unwrap();
+        let (mut one, uninstaller) = (app("x"), path(r"C:\ProgramData\Package Cache\{1}\setup.exe"));
+        one.app.folders = vec![path(r"C:\Program Files\Foo")];
+        let is_part = |p: &str| is_part_of_it(&path(p), Some(&uninstaller), &one, &folders);
+        assert!(!is_part(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
+        assert!(!is_part(&format!(r"{}\explorer.exe", folders.places.windows[0])));
+        assert!(is_part(&format!(r"{}\System32\msiexec.exe", folders.places.windows[0])));
+        assert!(is_part(r"C:\Program Files\Foo\bin\helper.exe") && is_part(uninstaller.as_str()));
+        assert!(is_part(folders.places.temp[0].join("Au_.exe").unwrap().as_str()));
+    }
+
+    #[test]
     fn stopping_does_not_wait() {
-        assert_eq!(wait(&app(""), None, false, &AtomicBool::new(true)), End::Stopped);
+        assert_eq!(wait(&app(""), None, false, &|_| true, &AtomicBool::new(true)), End::Stopped);
     }
 }

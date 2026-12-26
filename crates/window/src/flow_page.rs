@@ -17,7 +17,7 @@ pub fn sort_glyph(sort: Sort) -> Glyph {
         Sort::Program => glyphs::FOLDER,
         Sort::Settings => glyphs::SETTINGS,
         Sort::Cache => glyphs::DOCUMENT,
-        Sort::Shortcuts => glyphs::LINK,
+        Sort::Shortcuts | Sort::DeadLinks => glyphs::LINK,
         Sort::Startup => glyphs::POWER_BUTTON,
         Sort::Entries => glyphs::BULLETED_LIST,
         Sort::Traces => glyphs::HISTORY,
@@ -83,6 +83,7 @@ impl Shell {
         let rest = match &flow.stage {
             Stage::Review => self.review(&flow, window, cx),
             Stage::Queue => self.queue(&flow, window, cx),
+            Stage::Looking { .. } if flow.is_older => look::centred(self.looking_for_older(cx)).into_any_element(),
             Stage::Saving | Stage::Uninstalling { .. } | Stage::Looking { .. } => look::centred(self.steps(&flow, cx)).into_any_element(),
             Stage::Removing { done, of } => look::centred(self.removing(*done, *of, cx)).into_any_element(),
             _ => look::centred(self.ending(&flow, cx)).into_any_element(),
@@ -134,6 +135,13 @@ impl Shell {
             .child(steps)
             // From here on there is nothing to stop any more.
             .child(div().flex().justify_center().h(px(32.)).when(at < 2, |d| d.child(cancel)))
+    }
+
+    fn looking_for_older(&self, cx: &mut Context<Self>) -> Div {
+        let this = cx.entity();
+        let cancel = Button::new("cancel").content("Cancel").on_click(move |_, _, cx| this.update(cx, |this, cx| this.stop(cx)));
+        let ring = ProgressRing::new("looking").size(px(44.)).accessibility_label("Looking").into_any_element();
+        message(ring, "Looking for leftovers of older apps", "OCD compares folders, links and entries with every app on this PC.", vec![cancel.into_any_element()], cx)
     }
 
     fn removing(&self, done: usize, of: usize, cx: &mut Context<Self>) -> Div {
@@ -380,7 +388,7 @@ impl Shell {
         }
         if !section.check.is_empty() {
             let bytes = section.check.iter().map(|l| l.bytes).sum();
-            let about = "Probably from this app, but not certain. Tick what you do not need.";
+            let about = if flow.is_older { "Their apps seem to be gone. Tick what you do not need." } else { "Probably from this app, but not certain. Tick what you do not need." };
             let list = div().flex().flex_col().gap(px(4.)).children(section.check.iter().map(|l| self.single(flow, i, l, cx)));
             let total = words::count_and_size(section.check.len(), "item", bytes);
             out = out.child(div().flex().flex_col().gap(px(12.)).when(!several, |d| d.child(heading(Mood::Careful, "Check first", about.into(), total, cx))).child(list));

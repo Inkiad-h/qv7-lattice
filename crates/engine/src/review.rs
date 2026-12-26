@@ -9,6 +9,8 @@ use win::Found;
 /// The kinds of leftovers, in the order they are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Sort {
+    /// Of apps that are gone for a long time.
+    DeadLinks,
     Program,
     Settings,
     Cache,
@@ -21,6 +23,7 @@ pub enum Sort {
 impl Sort {
     pub fn name(self) -> &'static str {
         match self {
+            Sort::DeadLinks => "Links that lead nowhere",
             Sort::Program => "Program files",
             Sort::Settings => "Settings and sign-ins",
             Sort::Cache => "Cache and logs",
@@ -162,6 +165,25 @@ impl Line {
     }
 }
 
+impl Line {
+    /// All links that lead nowhere are shown together, so each says where it is.
+    fn as_dead_link(&mut self, what: &str) {
+        let place = match self.sort {
+            Sort::Shortcuts => None,
+            Sort::Startup => Some("Starts with Windows"),
+            _ => Some(what),
+        };
+        let name = match &self.item {
+            _ if self.sort == Sort::Startup => std::mem::take(&mut self.name),
+            Item::Key(key) => key.name().into(),
+            Item::Value(_, name) if !name.is_empty() => name.clone(),
+            _ => std::mem::take(&mut self.name),
+        };
+        self.name = place.map_or(name.clone(), |place| format!("{place}: {name}"));
+        self.sort = Sort::DeadLinks;
+    }
+}
+
 impl Group {
     pub fn bytes(&self) -> u64 {
         self.lines.iter().map(|l| l.bytes).sum()
@@ -173,6 +195,7 @@ impl Group {
         let one = self.lines.len() == 1;
         match self.sort {
             _ if kept => format!("{items} {} on this PC", if one { "stays" } else { "stay" }),
+            Sort::DeadLinks => format!("{items}. {} file or folder no longer exists.", if one { "Its" } else { "Their" }),
             Sort::Program => format!("{items} its uninstaller did not delete"),
             Sort::Settings => format!("{items}. Gone means you start fresh after installing again."),
             Sort::Cache => format!("{items} it can make again"),
@@ -198,7 +221,10 @@ impl Section {
         let mut section = Section { id: app.id.clone(), app: app.name.clone(), ..Default::default() };
         section.related = remains.related.iter().map(|r| (r.app.clone(), r.why.clone())).collect();
         for found in &remains.found {
-            let line = Line::new(found, places);
+            let mut line = Line::new(found, places);
+            if remains.is_older && line.ticked {
+                line.as_dead_link(&found.what);
+            }
             match found.verdict.rating {
                 // Without a tick from the core it is nothing one can agree to unseen.
                 Rating::Safe if line.ticked => match section.safe.iter_mut().find(|g| g.sort == line.sort) {

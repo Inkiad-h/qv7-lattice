@@ -86,6 +86,16 @@ pub struct Measured {
     pub bytes: u64,
 }
 
+/// Where the large window was. All of it in points, not in real pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub is_maximized: bool,
+}
+
 /// Leftovers of one app that are removed after the next restart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Later {
@@ -169,6 +179,14 @@ impl Shelf {
         let later = self.read("restart.json").unwrap_or_default();
         _ = std::fs::remove_file(self.folder.join("restart.json"));
         later
+    }
+
+    pub fn place(&self) -> Option<Place> {
+        self.read("window.json")
+    }
+
+    pub fn save_place(&self, place: Place) {
+        _ = self.save("window.json", place);
     }
 
     pub fn sizes(&self) -> HashMap<String, Measured> {

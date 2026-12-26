@@ -360,7 +360,7 @@ impl Render for Small {
                 this.update(cx, |this, _| {
                     if (this.height - height).abs() > px(0.5) {
                         this.height = height;
-                        window.on_next_frame(move |window, _| place::put_in_corner(window, WIDTH, f32::from(height), EDGE));
+                        window.on_next_frame(move |window, cx| place::put_in_corner(window, WIDTH, f32::from(height), EDGE, cx));
                     }
                 })
             },

@@ -205,6 +205,33 @@ impl Work {
         }
     }
 
+    /// Looks for remains of apps that are gone for a long time. Nothing when there
+    /// are none, or when it was stopped.
+    pub fn look_for_older(&self, stop: &AtomicBool) -> Result<Option<Left>, String> {
+        let pc = Pc::read();
+        if !pc.complete {
+            return Err("Windows did not let OCD read the whole list of installed apps.".into());
+        }
+        let Some(mut older) = pc.older(&|| stop.load(Ordering::Relaxed)) else { return Ok(None) };
+        for found in &mut older.found {
+            let is_shortcut = matches!(found.item, Item::File(_));
+            let is_start = matches!(found.what.as_ref(), "Startup entry" | "Scheduled task" | "Service" | "Driver");
+            let reasons = &mut found.verdict.reasons;
+            if found.verdict.ticked {
+                *reasons = vec![rules::LINK_GONE[if is_shortcut { 0 } else if is_start { 1 } else { 2 }].into(), "No installed app uses it.".into()];
+            } else if let Some(last) = older.changed.get(&found.item) {
+                reasons.insert(0, format!("{}, and nothing has changed in it since {}.", rules::PROGRAM_GONE, Day::of(last / 1000).in_month()));
+            } else {
+                reasons.insert(0, format!("{}.", rules::PROGRAM_GONE));
+            }
+        }
+        if older.found.is_empty() || stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let file = self.store.keep_older(older.known, older.found).map_err(|e| e.to_string())?;
+        Ok(self.of_file(&file).into_iter().find(|l| l.count() > 0))
+    }
+
     /// Looks for what apps left that went away while nobody was watching.
     pub fn catch_up(&self) -> bool {
         if OnlyOne::is_held(&catcher::watching()) || OnlyOne::is_held(&catcher::busy()) {

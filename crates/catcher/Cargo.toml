@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+build = "../exe.rs"
 
 [[bin]]
 name = "ocd-catcher"
@@ -15,6 +16,9 @@ rules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 win.workspace = true
+
+[build-dependencies]
+embed-resource = "3"
 
 [lints]
 workspace = true
