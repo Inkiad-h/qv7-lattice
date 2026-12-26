@@ -91,4 +91,7 @@ jobs:
           code=$?
           cat summary.md
           head -c 900000 summary.md >> "$GITHUB_STEP_SUMMARY"
+          # 1 means that the lab found something to look at. That is a result, not a broken run,
+          # and GitHub would send an email for it.
+          if [ $code -eq 1 ]; then echo "::warning::The lab found something to look at, see the summary."; exit 0; fi
           exit $code
