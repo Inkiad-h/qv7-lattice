@@ -11,7 +11,8 @@ foreach ($try in 1..3) { try { Invoke-WebRequest https://uninstalr.com/Uninstalr
 if ((Get-FileHash $exe).Hash -ne '137932CECE0FDEA0EFDBE221325DDD57D7ADDAC7FACD3D6587A55F665135F851') { 'RIVAL another file than expected'; exit 3 }
 $p = Start-Process $exe -PassThru
 $clock = [Diagnostics.Stopwatch]::StartNew()
-function Say($t) { "RIVAL $([int]$clock.Elapsed.TotalSeconds) s: $t" }
+# Not as output, or it would become part of what a function returns.
+function Say($t) { Write-Host "RIVAL $([int]$clock.Elapsed.TotalSeconds) s: $t" }
 function Parts { [Win]::List($p.Id) | Where-Object { $_ -notlike '* hidden' } }
 function Press-Line($l) {
   $null = $l -match "(-?\d+),(-?\d+) (\d+)x(\d+)$"
@@ -23,14 +24,16 @@ function At($pattern) {
   Press-Line $l; $true
 }
 $asked = 0
-function Wait-For($pattern, $most) {
+function Wait-For($pattern, $most, $answer = 'No') {
   $end = $clock.Elapsed.TotalSeconds + $most
   while ($clock.Elapsed.TotalSeconds -lt $end) {
     Start-Sleep 2
-    if (Parts | Where-Object { $_ -match "\[Button\] '&?No'" }) {   # It asks to send data to its maker.
+    if (Parts | Where-Object { $_ -match "\[Button\] '&?No'" }) {
+      # While listing it asks to send data to its maker. Later it warns of apps that
+      # belong together, and asks whether to go on.
       $script:asked++; Save-Screen "q-$asked"
-      Say "asked: $((Parts | Where-Object { $_ -match '\[(Static|#32770)\]' }) -join ' / ')"
-      $null = At "\[Button\] '&?No'"; continue
+      Say "asked: $((Parts | Where-Object { $_ -match '\[(Static|#32770)\]' }) -join ' / '), answered $answer"
+      $null = At "\[Button\] '&?$answer'"; continue
     }
     if (Parts | Where-Object { $_ -match $pattern }) { return $true }
   }
@@ -67,7 +70,7 @@ foreach ($name in $Names.Split('|')) {
 $first = [regex]::Escape($Names.Split('|')[0].Split(' ')[0])
 if ($chosen -eq 0 -or ($chosen -eq 1 -and $button -notmatch "'Uninstall $first") -or ($chosen -gt 1 -and $button -notmatch "'Uninstall $chosen ")) { Say 'WRONG CHOICE'; exit 5 }
 $null = At "'Uninstall "
-if (-not (Wait-For "'Start Normal" 300)) { Say 'NO PREVIEW'; Save-Screen 'x-nopreview'; exit 6 }
+if (-not (Wait-For "'Start Normal" 600 'Yes')) { Say 'NO PREVIEW'; Save-Screen 'x-nopreview'; exit 6 }
 Say 'preview'
 # Its box for a silent uninstall is drawn, not a control we can press by name.
 # It also doubts whoever reads its list in less than four seconds.
