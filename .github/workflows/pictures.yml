@@ -1,0 +1,51 @@
+name: Pictures
+on:
+  push:
+    branches: [main]
+    paths: ["crates/window/**", "crates/engine/**", "vendor/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/pictures.yml"]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Pictures to take, by the start of their names. Empty for all."
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pictures:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: pictures-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - run: cargo build --locked -p window --features show
+      - name: Screen and fonts
+        shell: powershell
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "no Set-DisplayResolution: $_" }
+          Get-CimInstance Win32_VideoController | Format-List Name, CurrentHorizontalResolution, CurrentVerticalResolution
+          Get-ChildItem C:\Windows\Fonts -Include segui*,segoe*,Seg* -Recurse | Select-Object -ExpandProperty Name
+      - name: Take the pictures
+        shell: powershell
+        timeout-minutes: 5
+        env:
+          RUST_BACKTRACE: "1"
+          ONLY: ${{ inputs.only }}
+        run: |
+          $only = @("$env:ONLY".Split(" ", [StringSplitOptions]::RemoveEmptyEntries))
+          & target\debug\ocd-window.exe pictures @only
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
+      - run: cargo build --locked -p window

@@ -1,0 +1,37 @@
+[package]
+name = "window"
+description = "The window of OCD."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ocd-window"
+path = "src/main.rs"
+
+[features]
+# Shows every page with made-up apps and takes a picture of each. For GitHub.
+show = ["dep:image"]
+
+[dependencies]
+engine.workspace = true
+rules.workspace = true
+# These four belong together. Another version of one needs another version of all.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "runtime_shaders"] }
+gpui-winui = { version = "=0.1.0", default-features = false, features = [
+    "basic-input", "collections", "dialogs-flyouts", "layout", "navigation", "scrolling", "status-info", "styles", "text", "windowing",
+] }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

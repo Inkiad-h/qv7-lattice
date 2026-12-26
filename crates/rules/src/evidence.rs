@@ -67,7 +67,25 @@ pub enum Evidence {
     NameInProgram,
 }
 
+/// The last reason of a folder whose whole content goes.
+pub const ALL_INSIDE_GOES: &str = "Everything in it goes too.";
+
 impl Evidence {
+    const ALL: [Evidence; 25] = {
+        use Evidence::*;
+        [
+            ProgramFolder, UninstallEntry, MsiRecord, InnoRecord, NsisRecord, StorePackage, PointsIntoApp, GoesWith, AppId, LeftEmpty,
+            StatedByApp, UsedByRunningApp, SignedByPublisher, ContentsFit, MentionsApp, CameWithApp, SeenArriving, SameName, UnderMaker,
+            SameMaker, MakersName, NamedAfterProgram, SimilarName, NameStart, NameInProgram,
+        ]
+    };
+
+    /// True when this reason speaks for the item being the app's, false when it
+    /// warns of something.
+    pub fn is_for(reason: &str) -> bool {
+        reason == ALL_INSIDE_GOES || Self::ALL.iter().any(|e| e.sentence() == reason)
+    }
+
     pub fn strength(self) -> Strength {
         use Evidence::*;
         match self {

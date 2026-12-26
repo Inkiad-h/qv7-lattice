@@ -632,7 +632,7 @@ fn take_whole(found: &mut [Found], claims: &[Claim]) {
         whole.kind = if holds_settings { Kind::Settings } else { whole.kind };
         (whole.verdict.rating, whole.verdict.ticked) = (Rating::Safe, true);
         whole.verdict.reasons.pop();
-        whole.verdict.reasons.push("Everything in it goes too.".into());
+        whole.verdict.reasons.push(rules::ALL_INSIDE_GOES.into());
     }
 }
 

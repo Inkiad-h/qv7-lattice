@@ -15,7 +15,7 @@ mod names;
 mod path;
 mod places;
 
-pub use evidence::{Claim, Evidence, Strength};
+pub use evidence::{ALL_INSIDE_GOES, Claim, Evidence, Strength};
 pub use item::Item;
 pub use judge::{Facts, Kind, ONE_SIGN, Presence, Rating, Verdict, Veto, World, judge};
 pub use names::{exactly_named, is_general, is_makers_name, is_of_an_installer, name_without_version, same_maker, same_name, starts_with_name};

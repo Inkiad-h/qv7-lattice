@@ -2,7 +2,7 @@ name: Tests
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/tests.yml"]
+    paths: ["crates/**", "vendor/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/tests.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         # The catcher's test waits for real, so it gets a machine of its own.
-        part: ["-p catcher", "--workspace --exclude catcher"]
+        part: ["-p catcher", "--workspace --exclude catcher --exclude window"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v5
