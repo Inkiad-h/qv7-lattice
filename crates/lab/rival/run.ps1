@@ -44,18 +44,29 @@ Say 'first list'
 if (At "'Perform Deep") { Start-Sleep 6; if (-not (Wait-For "'New Software Mon" 900)) { Say 'NO DEEP LIST'; exit 4 }; Say 'deep list' }
 $n = 0; $chosen = 0
 function Type-In($t) { [Windows.Forms.SendKeys]::SendWait(($t -replace '[+^%~(){}\[\]]', '{$0}')) }
+function Rows { @(Parts | Where-Object { $_ -match '\[TAppListVirtualCheckBox\]' } | Sort-Object { $null = $_ -match ',(-?\d+) \d+x\d+$'; [int]$Matches[1] }) }
+function Search-For($t) {
+  $null = At '\[TEdit\]'; Start-Sleep 1
+  [Windows.Forms.SendKeys]::SendWait('{END}{BACKSPACE 90}'); Start-Sleep 1
+  Type-In $t; Start-Sleep 4
+}
 foreach ($name in $Names.Split('|')) {
   # Its list can show another name than Windows does. So from the end, word by word, less.
   # Never Ctrl+A here: that ticks every app in its list.
-  $null = At '\[TEdit\]'; Start-Sleep 1
-  $typed = $name; Type-In $typed; Start-Sleep 4
-  while (-not ($found = At '\[TAppListVirtualCheckBox\]') -and $typed.Contains(' ')) {
-    $less = $typed.Substring(0, $typed.LastIndexOf(' '))
-    [Windows.Forms.SendKeys]::SendWait("{BACKSPACE $($typed.Length - $less.Length)}"); $typed = $less; Start-Sleep 3
+  $typed = $name; Search-For $typed
+  while ((Rows).Count -eq 0 -and $typed.Contains(' ')) { $typed = $typed.Substring(0, $typed.LastIndexOf(' ')); Search-For $typed }
+  if ((Rows).Count -ne 1) {
+    # One word of the name can say it better than its beginning, as in "Oracle VirtualBox".
+    foreach ($word in $name.Split(' ') | Where-Object { $_.Length -gt 3 -and $_ -notmatch '^[\d(]' }) {
+      Search-For $word
+      if ((Rows).Count -eq 1) { $typed = $word; break }
+    }
+    if ((Rows).Count -ne 1) { Search-For $typed }
   }
+  $found = At '\[TAppListVirtualCheckBox\]'
   Start-Sleep 2
   # Another app with a longer name can stand above it.
-  $boxes = @(Parts | Where-Object { $_ -match '\[TAppListVirtualCheckBox\]' } | Sort-Object { $null = $_ -match ',(-?\d+) \d+x\d+$'; [int]$Matches[1] })
+  $boxes = Rows
   for ($k = 1; $found -and $chosen -eq 0 -and $k -lt $boxes.Count; $k++) {
     $button = Parts | Where-Object { $_ -match "'Uninstall (.+?) \.\.\.'" } | Select-Object -First 1
     if ($button -match "'Uninstall (.+?) \.\.\.'" -and $name.StartsWith($Matches[1], 'OrdinalIgnoreCase')) { break }
@@ -65,10 +76,15 @@ foreach ($name in $Names.Split('|')) {
   $n++; $chosen += [int]$found; Save-Screen "a-chosen$n"
   $button = Parts | Where-Object { $_ -match "'Uninstall " } | Select-Object -First 1
   Say "looked for '$name' as '$typed', found $found, button $button"
-  $null = At '\[TEdit\]'; [Windows.Forms.SendKeys]::SendWait("{END}{BACKSPACE $($typed.Length)}"); Start-Sleep 2
+  Search-For ''
 }
 $first = [regex]::Escape($Names.Split('|')[0].Split(' ')[0])
-if ($chosen -eq 0 -or ($chosen -eq 1 -and $button -notmatch "'Uninstall $first") -or ($chosen -gt 1 -and $button -notmatch "'Uninstall $chosen ")) { Say 'WRONG CHOICE'; exit 5 }
+if ($chosen -eq 0 -or ($chosen -eq 1 -and $button -notmatch "'Uninstall ($first|one app|.*$([regex]::Escape($typed)))") -or ($chosen -gt 1 -and $button -notmatch "'Uninstall $chosen ")) {
+  Say 'WRONG CHOICE'
+  # Does it hide the app among the kinds it does not show?
+  [Win]::Click(116, 171); Start-Sleep 3; Save-Screen 'x-kinds'
+  exit 5
+}
 $null = At "'Uninstall "
 if (-not (Wait-For "'Start Normal" 600 'Yes')) { Say 'NO PREVIEW'; Save-Screen 'x-nopreview'; exit 6 }
 Say 'preview'

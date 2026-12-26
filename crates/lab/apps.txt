@@ -66,6 +66,35 @@ shotcut.install
 mumble
 ditto.install
 element-desktop
+# A third set, chosen on 26 December 2026 before OCD had seen any, to compare it fairly
+clementine
+freecad
+anki
+drawio
+ccleaner
+bleachbit
+dbeaver
+typora
+stellarium
+darktable
+rawtherapee
+musescore
+hwinfo.install
+cpu-z.install
+crystaldiskinfo.install
+winrar
+insomnia-rest-api-client
+logseq
+doublecmd
+grepwin
+strawberrymusicplayer
+keepass.install
+scribus
+lightshot.install
+mp3tag
+cryptomator
+imageglass
+ultradefrag
 # Our own five apps with bad manners (crates/nasty). We know exactly what they leave.
 nasty-guard             # protection software
 nasty-ferret            # adware
