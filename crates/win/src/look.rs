@@ -136,7 +136,9 @@ impl Walk<'_> {
                 let is_yours = is_yours(YOUR_FOLDERS) || (self.installed.is_some() && is_yours(PERHAPS_YOURS));
                 // A folder such as `saves` counts more than `saved` around it.
                 let weak = your_folder.is_none_or(|f| PERHAPS_THE_PROGRAMS.contains(&f));
-                self.folder(&entry.path(), if is_yours && weak { Some(&name) } else { your_folder });
+                // Apps that show web pages keep the browser's own files in `UserData\EBWebView`.
+                let around = your_folder.filter(|f| !(*f == "userdata" && name == "ebwebview"));
+                self.folder(&entry.path(), if is_yours && weak { Some(&name) } else { around });
             } else if info.is_file() {
                 self.size.files += 1;
                 self.size.bytes += if is_online_only(&info) { 0 } else { info.len() };
@@ -337,6 +339,29 @@ mod tests {
         for file in [r"Backups\letter.txt", r"Saved\SaveGames\slot1.ini", r"Saved\saves\1.cfg", r"vault\foo.cfg", r"foo\plan.docx"] {
             assert_eq!(finds(file).as_deref(), Some(file));
         }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Found in the test lab: a built-in browser calls its own folder `UserData`.
+    #[test]
+    fn a_built_in_browser_holds_no_files_of_the_user() {
+        let folder = std::env::temp_dir().join(format!("web-{}", std::process::id()));
+        let write = |name: &str| {
+            let file = folder.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        };
+        let (places, ends) = (Places::default(), BTreeSet::new());
+        let context = Context { places: &places, running: &[], program_folder: None, own_ends: &ends, app_name: "Foo", publisher: "", arrived: true, stop: &|| false };
+        let place = WinPath::parse(folder.to_str().unwrap()).unwrap();
+        let finds = || look(&Item::Folder(place.clone()), None, &context).0.user_file;
+        write(r"WebView2\UserData\EBWebView\component_crx_cache\metadata.json");
+        assert_eq!(finds(), None);
+        write(r"WebView2\UserData\EBWebView\letter.docx");
+        assert!(finds().is_some_and(|f| f.ends_with("letter.docx")));
+        std::fs::remove_file(folder.join(r"WebView2\UserData\EBWebView\letter.docx")).unwrap();
+        write(r"saves\EBWebView\1.json");
+        assert!(finds().is_some(), "only the browser's own folder is meant");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

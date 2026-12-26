@@ -95,6 +95,39 @@ mp3tag
 cryptomator
 imageglass
 ultradefrag
+# Third honest test, 26 December 2026: chosen before OCD had seen any of them.
+vivaldi
+librewolf
+flow-launcher
+autohotkey.install
+naps2.install
+simplenote
+aimp
+smplayer
+deluge
+cyberduck.install
+mremoteng
+rustdesk
+windirstat
+freefilesync
+recuva
+prusaslicer
+openscad.install
+xnviewmp.install
+tightvnc
+lmms
+mixxx
+mkvtoolnix
+kdenlive
+geany
+heidisql
+bruno
+marktext
+texstudio
+pdf24
+mattermost-desktop
+defraggler
+speccy
 # Our own five apps with bad manners (crates/nasty). We know exactly what they leave.
 nasty-guard             # protection software
 nasty-ferret            # adware

@@ -212,10 +212,12 @@ pub fn made_at(path: &Path) -> Option<u64> {
     u64::try_from(made.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
-/// True for identities such as `Maker.App`, `Maker.App.Client` and `App`.
+/// True for identities such as `Maker.App`, `Maker.App.Client`, `App` and `App64`.
 fn names_app(known: &Known, id: &str) -> bool {
     let is_path = id.contains(['\\', '!', '/']);
-    !is_path && id.split('.').any(|part| known.names.iter().any(|n| exactly_named(part, n)))
+    let is = |part: &str| known.names.iter().any(|n| exactly_named(part, n));
+    let without_bits = |part: &str| ["64", "32"].iter().any(|bits| part.strip_suffix(bits).is_some_and(is));
+    !is_path && id.split('.').any(|part| is(part) || without_bits(part))
 }
 
 /// Start history under an identity such as `Maker.App`, which the program chose
@@ -320,8 +322,8 @@ mod tests {
         let app = App { name: "Krita (x64) 5.3 (git bd6e8d0)".into(), ..Default::default() };
         let installed = crate::Installed { app, source: crate::Source::Store { family: String::new() }, hidden: false, changed: 0, helper: false };
         let known = Known { installed, claims: vec![], names: vec!["krita".into()], makers: vec![], engine: None, ids: vec![], since: None, programs: vec![], stated: vec![] };
-        assert!(["Kde.Krita", "krita.KritaApplication", "KDE.Krita.Client", "Krita"].iter().all(|id| names_app(&known, id)));
-        assert!(!["Krita Tools", "KritaTools", r"C:\Krita.exe", "Kde.KritaTools", "Foo.Client", "krita!App"].iter().any(|id| names_app(&known, id)));
+        assert!(["Kde.Krita", "krita.KritaApplication", "KDE.Krita.Client", "Krita", "Krita64"].iter().all(|id| names_app(&known, id)));
+        assert!(!["Krita Tools", "KritaTools", r"C:\Krita.exe", "Kde.KritaTools", "Foo.Client", "krita!App", "64", "Krita2"].iter().any(|id| names_app(&known, id)));
         for name in ["krita.log", "kritarc", "krita-sysinfo.log", "krita.ini"] {
             assert!(file_fits(&known, name), "{name}");
         }
