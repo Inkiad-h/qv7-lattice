@@ -7,9 +7,10 @@ on:
         description: Chocolatey packages, separated by spaces. Empty means all in crates/lab/apps.txt
         default: ""
       rival:
-        description: Also let another uninstaller do the same
-        type: boolean
-        default: false
+        description: Who does it. Two are both, on machines of their own
+        type: choice
+        options: ["test", "rival", "test rival"]
+        default: test
 permissions:
   contents: read
 jobs:
@@ -43,7 +44,7 @@ jobs:
       max-parallel: 18
       matrix:
         app: ${{ fromJson(needs.build.outputs.apps) }}
-        mode: ${{ fromJson(inputs.rival && '["test","rival"]' || '["test"]') }}
+        mode: ${{ fromJson(inputs.rival == 'test rival' && '["test","rival"]' || format('["{0}"]', inputs.rival)) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

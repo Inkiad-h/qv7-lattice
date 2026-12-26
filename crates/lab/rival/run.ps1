@@ -34,19 +34,25 @@ function Wait-For($pattern, $most) {
 if (-not (Wait-For "'New Software Mon" 900)) { Say 'NO LIST'; Save-Screen 'x-nolist'; exit 4 }
 Say 'first list'
 if (At "'Perform Deep") { Start-Sleep 6; if (-not (Wait-For "'New Software Mon" 900)) { Say 'NO DEEP LIST'; exit 4 }; Say 'deep list' }
-$n = 0
+$n = 0; $chosen = 0
+function Type-In($t) { [Windows.Forms.SendKeys]::SendWait(($t -replace '[+^%~(){}\[\]]', '{$0}')) }
 foreach ($name in $Names.Split('|')) {
-  $words = @(($name -replace '[^\p{L}\p{N}\. ]', ' ').Split(' ', [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_ -notmatch '^\d+\.' })
-  $found = $false
-  for ($k = $words.Count; $k -ge 1 -and -not $found; $k--) {
-    $null = At '\[TEdit\]'; Start-Sleep 1
-    [Windows.Forms.SendKeys]::SendWait('^a'); [Windows.Forms.SendKeys]::SendWait(($words[0..($k - 1)] -join ' ')); Start-Sleep 4
-    $found = At '\[TAppListVirtualCheckBox\]'
+  # Its list can show another name than Windows does. So from the end, word by word, less.
+  # Never Ctrl+A here: that ticks every app in its list.
+  $null = At '\[TEdit\]'; Start-Sleep 1
+  $typed = $name; Type-In $typed; Start-Sleep 4
+  while (-not ($found = At '\[TAppListVirtualCheckBox\]') -and $typed.Contains(' ')) {
+    $less = $typed.Substring(0, $typed.LastIndexOf(' '))
+    [Windows.Forms.SendKeys]::SendWait("{BACKSPACE $($typed.Length - $less.Length)}"); $typed = $less; Start-Sleep 3
   }
-  Start-Sleep 2; $n++; Save-Screen "a-chosen$n"
-  Say "looked for '$name', found $found, button $(Parts | Where-Object { $_ -match "'Uninstall" })"
+  Start-Sleep 2; $n++; $chosen += [int]$found; Save-Screen "a-chosen$n"
+  $button = Parts | Where-Object { $_ -match "'Uninstall " } | Select-Object -First 1
+  Say "looked for '$name' as '$typed', found $found, button $button"
+  $null = At '\[TEdit\]'; [Windows.Forms.SendKeys]::SendWait("{END}{BACKSPACE $($typed.Length)}"); Start-Sleep 2
 }
-if (-not (At "'Uninstall")) { Say 'NOTHING CHOSEN'; exit 5 }
+$first = [regex]::Escape($Names.Split('|')[0].Split(' ')[0])
+if ($chosen -eq 0 -or ($chosen -eq 1 -and $button -notmatch "'Uninstall $first") -or ($chosen -gt 1 -and $button -notmatch "'Uninstall $chosen ")) { Say 'WRONG CHOICE'; exit 5 }
+$null = At "'Uninstall "
 if (-not (Wait-For "'Start Normal" 900)) { Say 'NO PREVIEW'; Save-Screen 'x-nopreview'; exit 6 }
 Say 'preview'
 # Its box for a silent uninstall is drawn, not a control we can press by name.
