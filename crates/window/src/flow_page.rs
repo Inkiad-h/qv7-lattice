@@ -9,7 +9,7 @@ use gpui_winui::common::overlay::FlyoutPlacementMode;
 use gpui_winui::icons::{Glyph, glyphs};
 use gpui_winui::text::TypeRamp;
 use gpui_winui::theme::keys;
-use gpui_winui::{BreadcrumbBar, Button, CheckBox, Flyout, ProgressBar, ProgressRing, ToggleState, ToggleSwitch};
+use gpui_winui::{Button, CheckBox, Flyout, ProgressBar, ProgressRing, ToggleState};
 use rules::Item;
 
 pub fn sort_glyph(sort: Sort) -> Glyph {
@@ -19,7 +19,7 @@ pub fn sort_glyph(sort: Sort) -> Glyph {
         Sort::Cache => glyphs::DOCUMENT,
         Sort::Shortcuts => glyphs::LINK,
         Sort::Startup => glyphs::POWER_BUTTON,
-        Sort::Entries => glyphs::LIST,
+        Sort::Entries => glyphs::BULLETED_LIST,
         Sort::Traces => glyphs::HISTORY,
     }
 }
@@ -63,12 +63,18 @@ impl Shell {
             Route::History => "History",
             _ => "Apps",
         };
-        let bar = BreadcrumbBar::new("crumbs").items([SharedString::from(from), flow.name.clone()]).on_item_clicked(move |i, _, cx| {
-            if i == 0 {
-                this.update(cx, |this, cx| this.leave_flow(cx));
-            }
-        });
-        look::font(div(), TypeRamp::Title, cx).flex_none().px(px(Self::edge(window))).pt(px(24.)).pb(px(8.)).child(bar)
+        // The bar of WinUI has only small letters, and this is the title of the page.
+        let back = div()
+            .id("crumb")
+            .role(gpui::Role::Link)
+            .aria_label(format!("Back to {from}"))
+            .text_color(quiet(cx))
+            .hover(|s| s.text_color(color(keys::TEXT_FILL_COLOR_PRIMARY_BRUSH, cx)))
+            .on_click(move |_, _, cx| this.update(cx, |this, cx| this.go_back(cx)))
+            .child(from);
+        let line = look::font(div(), TypeRamp::Title, cx).flex().items_center().gap(px(12.));
+        let line = line.child(back).child(icon(glyphs::CHEVRON_RIGHT, 14.).foreground(sign_color(Mood::Plain, cx))).child(look::say(flow.name.clone()));
+        div().flex_none().px(px(Self::edge(window))).pt(px(24.)).pb(px(12.)).child(line).children(self.notice_bar(cx))
     }
 
     pub fn flow_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -164,7 +170,12 @@ impl Shell {
             card(cx).id(SharedString::from(app.id.clone())).h(px(72.)).px(px(16.)).flex().items_center().gap(px(16.)).child(logo(self.apps.logos.get(&app.id), 32., cx)).child(two_lines(app.name.clone(), about, cx)).child(state)
         };
         let this = cx.entity();
-        let stop = Button::new("stop").content("Stop after this app").on_click(move |_, _, cx| this.update(cx, |this, cx| this.stop(cx)));
+        let is_stopping = flow.stop.load(std::sync::atomic::Ordering::Relaxed);
+        let stop = if flow.is_over {
+            Button::new("done").accent().content("Done").on_click(move |_, _, cx| this.update(cx, |this, cx| this.leave_flow(cx)))
+        } else {
+            Button::new("stop").disabled(is_stopping).content("Stop after this app").on_click(move |_, _, cx| this.update(cx, |this, cx| this.stop(cx)))
+        };
         let list = div()
             .flex()
             .flex_col()
@@ -197,8 +208,8 @@ impl Shell {
                 let this = cx.entity();
                 let free = Shell::link("free", "Free the space now", move |cx| this.update(cx, |this, cx| this.show_over(Some(Over::FreeSpace), cx)));
                 let buttons = vec![
-                    button("done", "Done", Shell::leave_flow).accent().into_any_element(),
-                    button("undo", "Undo", Shell::undo_last).into_any_element(),
+                    button("done", "Done", Shell::close_ending).accent().into_any_element(),
+                    button("undo", "Undo", Shell::undo_last).disabled(self.is_undoing).into_any_element(),
                     free.into_any_element(),
                 ];
                 message(sign(Mood::Good), gone, text, buttons, cx)
@@ -215,7 +226,7 @@ impl Shell {
                 let buttons = vec![
                     button("restart", "Remove at next restart", Shell::remove_at_restart).accent().into_any_element(),
                     button("again", "Try again", Shell::try_removal_again).into_any_element(),
-                    button("close", "Close", Shell::leave_flow).into_any_element(),
+                    button("close", "Close", Shell::close_ending).into_any_element(),
                 ];
                 let top = message(sign(Mood::Careful), format!("{gone} of {} removed", words::count(*of, "leftover")), text, vec![], cx);
                 let buttons = div().flex().flex_wrap().justify_center().gap(px(8.)).children(buttons);
@@ -225,7 +236,7 @@ impl Shell {
                 let text = format!("{gone} are removed. Windows asks for permission before the other {left} can go, because all users of this PC share them.");
                 let buttons = vec![
                     button("ask", "Ask again", Shell::try_removal_again).accent().into_any_element(),
-                    button("keep", &format!("Keep the {left}"), Shell::leave_flow).into_any_element(),
+                    button("keep", &format!("Keep the {left}"), Shell::keep_all).into_any_element(),
                 ];
                 message(sign(Mood::Careful), format!("{} {} your permission", words::count(*left, "leftover"), if *left == 1 { "needs" } else { "need" }), text, buttons, cx)
             }
@@ -235,11 +246,13 @@ impl Shell {
                 message(sign(Mood::Good), head, text, vec![button("done", "Done", Shell::leave_flow).accent().into_any_element()], cx)
             }
             Stage::StillInstalled => {
-                let buttons = vec![
+                let mut buttons = vec![
                     button("again", "Try again", Shell::try_uninstall_again).accent().into_any_element(),
-                    button("without", "Remove without it", Shell::remove_without_uninstaller).into_any_element(),
                     button("close", "Close", Shell::leave_flow).into_any_element(),
                 ];
+                if self.can_go_without(flow) {
+                    buttons.insert(1, button("without", "Remove without it", Shell::remove_without_uninstaller).into_any_element());
+                }
                 message(sign(Mood::Careful), format!("{name} is still installed"), "Its uninstaller closed before it was finished. OCD has not removed anything.", buttons, cx)
             }
             Stage::NoUninstaller => {
@@ -266,12 +279,15 @@ impl Shell {
 
     fn review(&self, flow: &Flow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let several = flow.sections.len() > 1;
-        let (all, bytes) = flow.lines().fold((0, 0), |(n, b), l| (n + 1, b + l.bytes));
+        let sure = flow.lines().filter(|l| l.ticked).count();
+        // What only may belong to the app is not counted, unless there is nothing else.
+        let (all, bytes) = flow.lines().filter(|l| l.ticked || sure == 0).fold((0, 0), |(n, b), l| (n + 1, b + l.bytes));
         let left = |verb: &str| format!("{verb} {} behind{}.", words::count(all, "item"), if bytes == 0 { String::new() } else { format!(", {}", words::size(bytes)) });
         let intro = match () {
             _ if flow.is_older => "No installed app uses these. OCD ticked only what it is sure about.".into(),
             _ if several && !flow.gone.is_empty() => format!("{} of {} are still there, {}. What OCD is sure about is ticked.", words::count(all, "item"), words::count(flow.sections.len() - flow.gone.len(), "app"), words::size(bytes)),
             _ if several => format!("All {} are uninstalled. {} What OCD is sure about is ticked.", words::count(flow.sections.len(), "app"), left("They left")),
+            _ if flow.lefts.iter().any(|l| l.remains.is_installed) => format!("This is everything that belongs to {}. It is still installed.", flow.name),
             _ => format!("{} is uninstalled. {}", flow.name, left("It left")),
         };
         let mut content = div().flex().flex_col().gap(px(24.)).child(body(intro, cx).text_color(quiet(cx)));
@@ -312,7 +328,7 @@ impl Shell {
 
     fn keep_card(&self, flow: &Flow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        let switch = ToggleSwitch::new("keep").is_on(flow.keeps_settings).accessibility_label("Keep my settings and sign-ins");
+        let switch = look::switch("keep").is_on(flow.keeps_settings).accessibility_label("Keep my settings and sign-ins");
         let switch = switch.on_change(move |on, _, cx| {
             this.update(cx, |this, cx| {
                 if let Some(flow) = &mut this.flow {
@@ -339,7 +355,10 @@ impl Shell {
                 div().flex().items_center().gap(px(16.)).child(logo(self.apps.logos.get(&section.id), 32., cx)).child(name).child(button)
             };
             if let Some((n, bytes)) = flow.gone.get(&i) {
-                let undo = Button::new("undo").content("Undo").accessibility_label(format!("Undo for {}", section.app));
+                if flow.back.contains(&i) {
+                    return out.child(heading("Brought back".into(), div().into_any_element())).into_any_element();
+                }
+                let undo = Button::new("undo").disabled(self.is_undoing || flow.undo.get(&i).is_none_or(Vec::is_empty) && !flow.lefts.is_empty()).content("Undo").accessibility_label(format!("Undo for {}", section.app));
                 let undo = undo.on_click(move |_, _, cx| this.update(cx, |this, cx| this.undo_section(i, cx)));
                 let size = if *bytes == 0 { String::new() } else { format!(", {}", words::size(*bytes)) };
                 return out.child(heading(format!("{} removed{size}", words::count(*n, "leftover")), undo.into_any_element())).into_any_element();
@@ -538,12 +557,13 @@ fn sign_and_word(mood: Mood, word: &'static str, cx: &App) -> AnyElement {
 }
 
 fn heading(mood: Mood, name: &'static str, about: String, total: String, cx: &App) -> Div {
-    let glyph = if mood == Mood::Plain { glyphs::CONTACT } else { mood.glyph() };
+    // The user's own things have the colour of the user's own Windows.
+    let (glyph, tint) = if mood == Mood::Plain { (glyphs::CONTACT, gpui_winui::active_theme(cx).color(keys::ACCENT_TEXT_FILL_COLOR_PRIMARY_BRUSH)) } else { (mood.glyph(), sign_color(mood, cx)) };
     div()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(icon(glyph, 16.).foreground(sign_color(mood, cx)))
+        .child(icon(glyph, 16.).foreground(tint))
         .child(div().flex_1().min_w_0().child(strong(name, cx)).child(caption(about, cx)))
         .child(caption(total, cx).flex_none())
 }

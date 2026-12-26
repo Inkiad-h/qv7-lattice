@@ -170,6 +170,14 @@ fn join_hidden_parts(apps: Vec<Known>) -> Vec<Known> {
     out
 }
 
+fn world_of(folders: &Folders, apps: &[Known]) -> World {
+    let mut world = World::new(folders.places.clone());
+    for known in apps.iter().filter(|k| !k.installed.helper) {
+        world.add(known.installed.app.clone(), &known.claims);
+    }
+    world
+}
+
 fn time_from_windows(ticks: u64) -> SystemTime {
     // Windows counts tenths of microseconds since 1601.
     let since_1970 = ticks.saturating_sub(116_444_736_000_000_000);
@@ -246,13 +254,19 @@ impl Pc {
         });
         let apps = join_hidden_parts(apps);
         timings.push(("installer records", claiming.elapsed()));
-        let mut world = World::new(folders.places.clone());
-        for known in apps.iter().filter(|k| !k.installed.helper) {
-            world.add(known.installed.app.clone(), &known.claims);
-        }
+        let world = world_of(&folders, &apps);
         timings.push(("everything together", start.elapsed()));
         let going_away = crate::folders::going_away();
         Pc { folders, apps, listed, complete, going_away, registrations, running, links: ids, numbers: OnceLock::new(), data, timings, world, late: OnceLock::new(), common: OnceLock::new() }
+    }
+
+    /// This PC as if this app were uninstalled already. For apps that cannot be
+    /// uninstalled in any other way.
+    pub fn without(mut self, id: &str) -> Pc {
+        self.apps.retain(|k| k.installed.app.id != id);
+        self.listed.retain(|i| i.app.id != id);
+        self.world = world_of(&self.folders, &self.apps);
+        self
     }
 
     pub fn is_installed(&self, id: &str) -> bool {

@@ -1,0 +1,32 @@
+name: Whole way
+# Installs, uninstalls and removes real apps the way the window does it.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  walk:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: walk-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - run: cargo build --locked -p admin && cargo test --locked -p engine --test whole_way --no-run
+      - name: Walk
+        shell: pwsh
+        env:
+          OCD_LAB: "yes"
+        run: |
+          winget --version
+          Copy-Item target\debug\ocd-admin.exe target\debug\deps\
+          cargo test --locked -p engine --test whole_way -- --ignored --nocapture
+          $code = $LASTEXITCODE
+          Get-ChildItem "$env:LOCALAPPDATA\OCD" -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 220
+          Get-Content "$env:LOCALAPPDATA\OCD\catcher.log" -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\*.db" . -ErrorAction SilentlyContinue
+          if ($code -ne 0) { "::warning::The walk found something to look at." }

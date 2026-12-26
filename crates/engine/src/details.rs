@@ -229,7 +229,7 @@ pub fn switch(switch: &Switch, on: bool) -> Result<(), remove::Problem> {
     }
 }
 
-fn write(key: &RegPath, name: &str, kind: u32, data: &[u8]) -> Result<(), remove::Problem> {
+pub(crate) fn write(key: &RegPath, name: &str, kind: u32, data: &[u8]) -> Result<(), remove::Problem> {
     use windows_sys::Win32::System::Registry::*;
     let wide = |t: &str| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let root = if key.hive() == Hive::Machine { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };

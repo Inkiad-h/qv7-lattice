@@ -1,14 +1,17 @@
 //! The frame around all pages: title bar, navigation and the way back.
 use crate::look::{self, color};
 use crate::state::*;
-use engine::{App as Installed, app};
+use engine::{Again, App as Installed, Listed, Work, app};
 use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 use gpui_winui::icons::glyphs;
 use gpui_winui::theme::keys;
 use gpui_winui::{
-    AutoSuggestBox, NavigationView, NavigationViewItem, NavigationViewItemInfoBadge, RequestedTheme, SETTINGS_ITEM_KEY, TitleBar,
+    AutoSuggestBox, InfoBar, InfoBarSeverity, NavigationView, NavigationViewItem, NavigationViewItemInfoBadge, RequestedTheme, SETTINGS_ITEM_KEY, TitleBar,
     set_requested_theme,
 };
+
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// How much room there is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,9 +27,20 @@ pub struct Shell {
     pub nav_open: Option<bool>,
     pub apps: Apps,
     pub waiting: Vec<Waiting>,
-    pub history: Vec<Entry>,
+    /// Newest first.
+    pub history: Vec<Past>,
     pub settings: Settings,
     pub flow: Option<Flow>,
+    pub notice: Option<Notice>,
+    /// Nothing while the window only shows made-up apps.
+    pub work: Option<Arc<Work>>,
+    /// The apps with what is needed to work with them.
+    pub listed: Arc<Vec<Listed>>,
+    pub sources: Arc<HashMap<String, Again>>,
+    /// How many flows there were so far.
+    pub flows: u64,
+    pub is_reading: bool,
+    pub is_undoing: bool,
     pub over: Option<Over>,
     pub scroll: gpui_winui::ScrollViewHandle,
 }
@@ -43,6 +57,13 @@ impl Shell {
             history: vec![],
             settings: Settings::default(),
             flow: None,
+            notice: None,
+            work: None,
+            listed: Arc::default(),
+            sources: Arc::default(),
+            flows: 0,
+            is_reading: false,
+            is_undoing: false,
             over: None,
             scroll: gpui_winui::ScrollViewHandle::new(),
         }
@@ -65,7 +86,7 @@ impl Shell {
             self.back.push(self.route);
             self.route = route;
         }
-        self.over = None;
+        (self.over, self.notice) = (None, None);
         self.apps.open = None;
         self.scroll.set_offset(Default::default());
         cx.notify();
@@ -75,8 +96,15 @@ impl Shell {
         self.over = None;
         if self.route == Route::Apps && self.apps.open.is_some() {
             self.apps.open = None;
+        } else if self.route == Route::Flow {
+            // What was found is on the Leftovers page. An uninstaller that is still
+            // open is not waited for any more.
+            if let Some(flow) = &self.flow {
+                flow.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.leave_flow(cx);
         } else if let Some(route) = self.back.pop() {
-            self.route = route;
+            (self.route, self.notice) = (route, None);
             self.scroll.set_offset(Default::default());
         }
         cx.notify();
@@ -166,7 +194,7 @@ impl Shell {
         let is_welcome = self.route == Route::Welcome;
         let has_back = !self.back.is_empty() || (self.apps.open.is_some() && Self::width(window) != Width::Wide);
         let (back, pane) = (this.clone(), this);
-        let mut bar = TitleBar::new("title")
+        let bar = TitleBar::new("title")
             .window_title_bar(true)
             .title(engine::NAME)
             .icon(crate::badge::badge(16.))
@@ -180,10 +208,18 @@ impl Shell {
                     cx.notify();
                 })
             });
-        if !is_welcome && Self::width(window) != Width::Narrow {
-            bar = bar.content(self.search(cx, Some(360.)));
+        // It gives the bar its height. What belongs into it lies above it.
+        bar.content(div())
+    }
+
+    /// The search in the middle of the window, whatever else is in the title bar.
+    fn search_in_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.route == Route::Welcome || Self::width(window) == Width::Narrow {
+            return None;
         }
-        bar
+        let room = f32::from(window.viewport_size().width);
+        let width = (room - 2. * 172.).min(360.);
+        Some(div().absolute().top(px(8.)).left(px((room - width) / 2.)).occlude().child(self.search(cx, Some(width))))
     }
 
     fn navigation(&self, page: AnyElement, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -205,6 +241,7 @@ impl Shell {
         let mut view = NavigationView::new("nav")
             .open_pane_length(240.)
             .pane_toggle_button_visible(false)
+            .back_button_visible(gpui_winui::NavigationViewBackButtonVisible::Collapsed)
             .settings_visible(true)
             .menu_items([item("apps", "Apps", glyphs::CHECK_LIST), leftovers, item("history", "History", glyphs::HISTORY)])
             .selected(Some(key))
@@ -249,8 +286,25 @@ impl Shell {
     }
 
     /// The title at the top of a page.
-    pub fn head(&self, name: impl Into<SharedString>, window: &Window, cx: &App) -> gpui::Div {
-        div().flex_none().px(px(Self::edge(window))).pt(px(24.)).pb(px(8.)).child(look::title(name, cx))
+    pub fn head(&self, name: impl Into<SharedString>, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        div().flex_none().px(px(Self::edge(window))).pt(px(24.)).pb(px(12.)).child(look::title(name, cx)).children(self.notice_bar(cx))
+    }
+
+    /// What there is to tell, below the title of any page.
+    pub fn notice_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notice = self.notice.as_ref()?;
+        let this = cx.entity();
+        let bar = InfoBar::new("notice")
+            .severity(if notice.is_good { InfoBarSeverity::Success } else { InfoBarSeverity::Warning })
+            .title(notice.title.clone())
+            .message(notice.text.clone())
+            .on_close(move |_, cx| {
+                this.update(cx, |this, cx| {
+                    this.notice = None;
+                    cx.notify();
+                })
+            });
+        Some(div().pt(px(12.)).child(bar).into_any_element())
     }
 }
 
@@ -271,11 +325,13 @@ impl Render for Shell {
             self.navigation(page.into_any_element(), cx).into_any_element()
         };
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .child(self.title_bar(window, cx))
             .child(div().flex_1().min_h_0().child(main))
+            .children(self.search_in_bar(window, cx))
             .children(self.dialogs(cx))
     }
 }

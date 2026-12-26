@@ -160,6 +160,23 @@ impl Shelf {
         _ = self.save("sizes.json", sizes);
     }
 
+    /// Where apps came from, by their id. Winget forgets them together with the app,
+    /// but the user may want them back.
+    pub fn sources(&self) -> HashMap<String, Again> {
+        self.read("sources.json").unwrap_or_default()
+    }
+
+    /// Adds what is known now.
+    pub fn note_sources(&self, new: impl Iterator<Item = (String, Again)>) -> HashMap<String, Again> {
+        let old = self.sources();
+        let mut all = old.clone();
+        all.extend(new);
+        if all != old {
+            _ = self.save("sources.json", &all);
+        }
+        all
+    }
+
     /// Where the logo of this app is kept, for when the app is gone.
     pub fn logo_file(&self, id: &str) -> PathBuf {
         let hash = id.to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));

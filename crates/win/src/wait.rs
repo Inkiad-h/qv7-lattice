@@ -53,6 +53,15 @@ impl Drop for OnlyOne {
 }
 
 impl OnlyOne {
+    /// True while another program of ours holds this name.
+    pub fn is_held(name: &str) -> bool {
+        // SAFETY: the name ends with zero, and the handle is closed again.
+        unsafe {
+            let handle = OpenMutexW(SYNCHRONIZE, 0, wide(name).as_ptr());
+            !handle.is_null() && CloseHandle(handle) != 0
+        }
+    }
+
     pub fn new(name: &str) -> Option<OnlyOne> {
         // SAFETY: the name ends with zero and outlives the call.
         unsafe {

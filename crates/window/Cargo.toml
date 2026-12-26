@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [features]
 # Shows every page with made-up apps and takes a picture of each. For GitHub.
-show = ["dep:image"]
+show = []
 
 [dependencies]
 engine.workspace = true
@@ -23,7 +23,8 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features =
 gpui-winui = { version = "=0.1.0", default-features = false, features = [
     "basic-input", "collections", "dialogs-flyouts", "layout", "navigation", "scrolling", "status-info", "styles", "text", "windowing",
 ] }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+async-channel = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

@@ -47,6 +47,9 @@ pub struct Remains {
     /// Apps that are still installed and belong together with this one.
     #[serde(default)]
     pub related: Vec<Related>,
+    /// Its own uninstaller does not work, so all of it is in here.
+    #[serde(default)]
+    pub is_installed: bool,
 }
 
 impl Review {
@@ -223,7 +226,8 @@ impl Store {
         ids.for_each(|id| drop(std::fs::remove_file(self.app_file(id))));
     }
 
-    fn forget(&self, ids: &[String]) -> io::Result<()> {
+    /// Deletes the records of these apps, so that nobody looks for them again.
+    pub fn forget(&self, ids: &[String]) -> io::Result<()> {
         let mut index = self.index();
         index.retain(|i| !ids.contains(&i.app.id));
         write(&self.index_file(), &index)?;
@@ -255,19 +259,37 @@ impl Store {
             found.retain(|f| !apps.iter().flat_map(|a| &a.found).any(|other| other.item == f.item));
             if !found.is_empty() {
                 let related = pc.related(&known);
-                apps.push(Remains { known, found, related });
+                apps.push(Remains { known, found, related, is_installed: false });
             }
         }
-        let mut file = None;
-        if !apps.is_empty() {
-            let made = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            let path = self.folder.join("reviews").join(format!("{made}-{}.json", short(&gone.concat())));
-            write(&path, &Review { made, apps })?;
-            file = Some(path);
-        }
+        let file = if apps.is_empty() { None } else { Some(self.write_review(apps, &gone.concat())?) };
         // Only now, so that a crash above means trying again.
         self.forget(&gone)?;
         Ok(file)
+    }
+
+    fn write_review(&self, apps: Vec<Remains>, name: &str) -> io::Result<PathBuf> {
+        let made = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let path = self.folder.join("reviews").join(format!("{made}-{}.json", short(name)));
+        write(&path, &Review { made, apps })?;
+        Ok(path)
+    }
+
+    /// Everything of an app that is still installed, because its own uninstaller is
+    /// missing or broken.
+    pub fn look_at_installed(&self, pc: Pc, id: &str) -> io::Result<Option<PathBuf>> {
+        let own = pc.apps.iter().find(|k| k.installed.app.id == id).cloned();
+        let Some(mut known) = self.known(id).or(own) else { return Ok(None) };
+        pc.complete(&mut known);
+        let pc = pc.without(id);
+        known.add_links(&pc.links);
+        let mut found = pc.check(&known, &|| false);
+        found.retain(|f| f.verdict.rating < Rating::Unknown);
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let related = pc.related(&known);
+        self.write_review(vec![Remains { known, found, related, is_installed: true }], id).map(Some)
     }
 
     pub fn review(path: &Path) -> Option<Review> {
@@ -286,6 +308,17 @@ impl Store {
     /// another try.
     pub fn settle(&self, path: &Path, mut review: Review, stayed: &[Item]) -> io::Result<()> {
         for app in &mut review.apps {
+            app.found.retain(|f| stayed.iter().any(|item| f.item.covers(item)));
+        }
+        review.apps.retain(|app| !app.found.is_empty());
+        if review.apps.is_empty() { std::fs::remove_file(path) } else { write(path, &review) }
+    }
+
+    /// The same for only one app of a review, as the review is on the disk now.
+    pub fn settle_app(&self, path: &Path, id: &str, stayed: &[Item]) -> io::Result<()> {
+        // Somebody else has dealt with it.
+        let Some(mut review) = Self::review(path) else { return Ok(()) };
+        for app in review.apps.iter_mut().filter(|a| a.known.installed.app.id == id) {
             app.found.retain(|f| stayed.iter().any(|item| f.item.covers(item)));
         }
         review.apps.retain(|app| !app.found.is_empty());

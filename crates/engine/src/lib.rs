@@ -13,14 +13,17 @@ pub mod picture;
 pub mod review;
 pub mod run;
 mod used;
+pub mod watching;
 pub mod when;
 mod winget;
 pub mod words;
+pub mod work;
 
 pub use app::{App, Origin};
 pub use list::{Again, List, Listed};
 pub use review::{Choice, Group, Line, Section, Sort};
 pub use when::Day;
+pub use work::{Left, Work};
 
 pub use catcher::NAME;
 

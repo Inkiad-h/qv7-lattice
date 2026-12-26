@@ -6,7 +6,7 @@ use engine::{Day, when, words};
 use gpui::{AnyElement, App, Context, Div, IntoElement, SharedString, Window, div, prelude::*, px};
 use gpui_winui::common::overlay::FlyoutPlacementMode;
 use gpui_winui::icons::{Glyph, glyphs};
-use gpui_winui::{Button, ComboBox, ContentDialog, ContentDialogButton, ContentDialogResult, MenuFlyout, MenuFlyoutItem, ToggleSwitch};
+use gpui_winui::{Button, ComboBox, ContentDialog, ContentDialogButton, ContentDialogResult, MenuFlyout, MenuFlyoutItem};
 
 fn sentence_day(seconds: u64) -> String {
     let day = Day::of(seconds);
@@ -30,7 +30,7 @@ impl Shell {
             let about = format!("{}. Uninstalled {}", words::count_and_size(w.items, "leftover", w.bytes), sentence_day(w.since));
             let review = Button::new("review").content("Review").accessibility_label(format!("Review the leftovers of {}", w.app));
             let review = review.on_click(move |_, _, cx| this.update(cx, |this, cx| this.open_waiting(i, cx)));
-            card(cx).id(("waiting", i)).min_h(px(68.)).px(px(16.)).flex().items_center().gap(px(16.)).child(logo(w.logo.as_ref(), 32., cx)).child(two_lines(w.app.clone(), about, cx)).child(review).into_any_element()
+            card(cx).id(("waiting", i)).min_h(px(68.)).px(px(16.)).flex().items_center().gap(px(16.)).child(logo(self.apps.logos.get(&w.id), 32., cx)).child(two_lines(w.app.clone(), about, cx)).child(review).into_any_element()
         });
         let waiting: Vec<AnyElement> = waiting.collect();
         let look_now = Button::new("look").content("Look now").on_click({
@@ -65,7 +65,7 @@ impl Shell {
             return div().size_full().flex().flex_col().child(head).child(look::centred(message(sign, "Nothing was removed yet", text, vec![], cx))).into_any_element();
         }
         let this = cx.entity();
-        let kept: u64 = self.history.iter().filter(|e| matches!(e.fate, Fate::CanUndo(_))).map(|e| e.bytes).sum();
+        let kept: u64 = self.history.iter().filter(|e| e.fate == Fate::Kept).map(|e| e.bytes).sum();
         let intro = format!("Kept for {} days, {} now. Undo brings back leftovers, Install again the app.", self.settings.days, words::size(kept));
         let free = Button::new("free").content("Free up space").disabled(kept == 0).on_click({
             let this = this.clone();
@@ -74,7 +74,7 @@ impl Shell {
         let top = div().flex().items_center().justify_between().gap(px(12.)).child(body(intro, cx).flex_1().min_w_0().text_color(quiet(cx))).child(free);
 
         let today = Day::today();
-        let group = |e: &Entry| match today.0 - e.day.0 {
+        let group = |e: &Past| match today.0 - Day::of(e.number).0 {
             ..=0 => "Today",
             1..=30 => "This month",
             _ => "Older",
@@ -90,7 +90,7 @@ impl Shell {
         div().size_full().flex().flex_col().child(head).child(content).into_any_element()
     }
 
-    fn entry(&self, i: usize, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+    fn entry(&self, i: usize, e: &Past, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let what = words::count_and_size(e.items, "leftover", e.bytes);
         let stayed = match e.stayed {
@@ -98,23 +98,26 @@ impl Shell {
             1 => " 1 of them stayed.".into(),
             n => format!(" {n} of them stayed."),
         };
+        let today = Day::today();
         let (fate, word) = match e.fate {
-            Fate::CanUndo(until) => (format!("Can be undone until {}", until.long()), None),
+            // Some of it needs permission to go, so it waits for the next time.
+            Fate::Kept if e.until(self.settings.days) < today => ("Can still be undone".into(), None),
+            Fate::Kept => (format!("Can be undone until {}", e.until(self.settings.days).long()), None),
             Fate::BroughtBack(day) => (format!("Brought back {}", day.near()), Some("Brought back")),
             Fate::Deleted(day) => (format!("Deleted for good {}", day.near()), Some("Deleted for good")),
         };
         let about = format!("{what}.{stayed} {fate}");
-        let mut line = card(cx).id(("entry", i)).min_h(px(68.)).pl(px(16.)).pr(px(8.)).flex().items_center().gap(px(8.)).child(div().mr(px(8.)).child(logo(e.logo.as_ref(), 32., cx))).child(two_lines(e.app.clone(), about, cx));
+        let mut line = card(cx).id(("entry", i)).min_h(px(68.)).pl(px(16.)).pr(px(8.)).flex().items_center().gap(px(8.)).child(div().mr(px(8.)).child(logo(self.apps.logos.get(&e.app_id), 32., cx))).child(two_lines(e.app.clone(), about, cx));
         let number = e.number;
         if let Some(word) = word {
             line = line.child(caption(word, cx).flex_none());
         } else {
-            if e.can_install_again {
-                let (this, app) = (this.clone(), e.app.clone());
+            if e.again.is_some() {
+                let (this, app) = (this.clone(), e.app_id.clone());
                 let again = Button::new("install").content("Install again").accessibility_label(format!("Install {} again", e.app));
                 line = line.child(again.on_click(move |_, _, cx| this.update(cx, |this, cx| this.install_again(&app, cx))));
             }
-            let (this, undo) = (this.clone(), Button::new("undo").content("Undo").accessibility_label(format!("Undo for {}", e.app)));
+            let (this, undo) = (this.clone(), Button::new("undo").disabled(self.is_undoing).content("Undo").accessibility_label(format!("Undo for {}", e.app)));
             line = line.child(undo.on_click(move |_, _, cx| this.update(cx, |this, cx| this.undo(number, cx))));
         }
         let menu = MenuFlyout::new("entry-menu").placement(FlyoutPlacementMode::BottomEdgeAlignedRight);
@@ -136,14 +139,15 @@ impl Shell {
             let this = cx.entity();
             move |to: usize, cx: &mut App| {
                 this.update(cx, |this, cx| {
+                    let before = this.settings.clone();
                     act(&mut this.settings, to);
-                    this.settings_changed(cx);
+                    this.settings_changed(before, cx);
                 })
             }
         };
         let switch = |id: &'static str, is_on: bool, name: &'static str, act: fn(&mut Settings, usize), cx: &mut Context<Self>| {
             let set = change(cx, act);
-            ToggleSwitch::new(id).is_on(is_on).accessibility_label(name).on_change(move |on, _, cx| set(usize::from(on), cx))
+            look::switch(id).is_on(is_on).accessibility_label(name).on_change(move |on, _, cx| set(usize::from(on), cx))
         };
         let choice = |id: &'static str, items: &[&'static str], at: usize, name: &'static str, act: fn(&mut Settings, usize), cx: &mut Context<Self>| {
             let set = change(cx, act);
@@ -189,7 +193,7 @@ impl Shell {
 
     pub fn welcome_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (this, start) = (cx.entity(), cx.entity());
-        let switch = ToggleSwitch::new("notice").is_on(self.settings.notices).accessibility_label("Notice when I uninstall an app").on_change(move |on, _, cx| {
+        let switch = look::switch("notice").is_on(self.settings.notices).accessibility_label("Notice when I uninstall an app").on_change(move |on, _, cx| {
             this.update(cx, |this, cx| {
                 this.settings.notices = on;
                 cx.notify();
@@ -243,7 +247,7 @@ impl Shell {
                     }
                 })
             });
-        let kept: Vec<&Entry> = self.history.iter().filter(|e| matches!(e.fate, Fate::CanUndo(_))).collect();
+        let kept: Vec<&Past> = self.history.iter().filter(|e| e.fate == Fate::Kept).collect();
         let (numbers, bytes): (Vec<u64>, u64) = (kept.iter().map(|e| e.number).collect(), kept.iter().map(|e| e.bytes).sum());
         let text = format!("The leftovers of {}, {}, will be deleted. After that you cannot bring them back.", words::count(kept.len(), "app"), words::size(bytes));
         let free = ContentDialog::new("free-space")

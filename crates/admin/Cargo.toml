@@ -1,0 +1,17 @@
+[package]
+name = "admin"
+description = "The small program that does what needs an administrator, for the window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ocd-admin"
+path = "src/main.rs"
+
+[dependencies]
+engine.workspace = true
+
+[lints]
+workspace = true

@@ -2,14 +2,14 @@
 //! done by a second copy of itself, which ends when it is ready and gives all
 //! its memory back.
 #![windows_subsystem = "windows"]
-use catcher::{Action, NAME, Setup, Store, signs, spots, watch};
+use catcher::{Action, Setup, Store, signs, spots, watch};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 use win::wait::{Changes, Event, OnlyOne};
 use win::{Pc, UNINSTALL_KEYS};
 
-/// The window that shows the leftovers and asks. It is not built yet.
+/// The window that shows the leftovers and asks.
 const WINDOW: &str = "ocd-window.exe";
 const NO_CONSOLE: u32 = 0x0800_0000;
 const LOW_PRIORITY: u32 = 0x0000_4000;
@@ -89,10 +89,10 @@ fn main() -> ExitCode {
     }
     let Some(folder) = folder else { return ExitCode::FAILURE };
     let store = Store::at(folder.clone());
-    let stop = format!(r"Local\{NAME}-catcher-stop");
+    let stop = catcher::stop();
     let ok = match args.split_first() {
         None => {
-            let Some(_only) = OnlyOne::new(&format!(r"Local\{NAME}-catcher")) else { return ExitCode::SUCCESS };
+            let Some(_only) = OnlyOne::new(&catcher::watching()) else { return ExitCode::SUCCESS };
             let changes = Event::new(Some(&stop)).and_then(|stop| Changes::new(stop, spots(&UNINSTALL_KEYS)));
             let Some(mut changes) = changes else { return ExitCode::FAILURE };
             let folders = win::Folders::find();
@@ -103,7 +103,7 @@ fn main() -> ExitCode {
             let setup = Setup {
                 folders: &folders,
                 keys: &UNINSTALL_KEYS,
-                at_work: &|folders| win::processes::installer_at_work(folders, &itself),
+                at_work: &|folders| OnlyOne::is_held(&catcher::busy()) || win::processes::installer_at_work(folders, &itself),
                 run: &|action| run(&folder, action),
             };
             watch(&store, &mut changes, &setup);

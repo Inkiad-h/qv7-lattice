@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, Div, ElementId, FontWeight, Hsla, RenderImage, Share
 use gpui_winui::icons::{Glyph, glyphs};
 use gpui_winui::text::{TextSpec, TypeRamp};
 use gpui_winui::theme::{ResourceKey, Thickness, keys};
-use gpui_winui::{Button, FontIcon, ToolTip, ToolTipExt, ToolTipService, active_theme, paint};
+use gpui_winui::{Button, FontIcon, ToggleSwitch, ToolTip, ToolTipExt, ToolTipService, active_theme, paint};
 use std::sync::Arc;
 
 pub const EDGE: f32 = 36.;
@@ -101,6 +101,12 @@ pub fn plain_icon_button(id: impl Into<ElementId>, glyph: Glyph, name: impl Into
         .content(icon(glyph, 16.).into_any_element())
 }
 
+/// A switch without words. WinUI keeps room for them, which leaves a hole at the
+/// end of a card.
+pub fn switch(id: impl Into<ElementId>) -> ToggleSwitch {
+    ToggleSwitch::new(id).min_w(px(0.))
+}
+
 /// The picture of an app.
 #[derive(Clone)]
 pub enum Logo {
@@ -129,6 +135,24 @@ pub enum Mood {
     Careful,
     Bad,
     Plain,
+}
+
+impl Logo {
+    /// Makes it ready to be drawn. This takes time, so it is not done in the window's
+    /// own thread.
+    pub fn from_picture(picture: engine::picture::Picture) -> Option<Logo> {
+        use engine::picture::Picture;
+        let points = match picture {
+            Picture::Points { width, height, data } => image::RgbaImage::from_raw(width, height, data)?,
+            Picture::File(file) => {
+                let mut points = image::load_from_memory_with_format(&std::fs::read(file).ok()?, image::ImageFormat::Png).ok()?.into_rgba8();
+                // The window wants blue first.
+                points.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                points
+            }
+        };
+        Some(Logo::Picture(Arc::new(RenderImage::new(vec![image::Frame::new(points)]))))
+    }
 }
 
 impl Mood {

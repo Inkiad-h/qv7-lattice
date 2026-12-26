@@ -4,6 +4,7 @@ mod act;
 mod apps_page;
 mod badge;
 mod flow_page;
+mod jobs;
 mod look;
 mod other_pages;
 #[cfg(feature = "show")]
@@ -51,5 +52,5 @@ fn ready(root: gpui::WindowHandle<gpui_winui::Root>, shell: gpui::Entity<Shell>,
 
 #[cfg(not(feature = "show"))]
 fn ready(_root: gpui::WindowHandle<gpui_winui::Root>, shell: gpui::Entity<Shell>, cx: &mut App) {
-    shell.update(cx, |shell, cx| shell.read_apps(cx));
+    shell.update(cx, |shell, cx| shell.begin(engine::Work::new(), cx));
 }

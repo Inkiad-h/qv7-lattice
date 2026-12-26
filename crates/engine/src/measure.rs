@@ -11,9 +11,18 @@ const ELSEWHERE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
 /// The size of everything in these folders, without following links. Nothing if
 /// it was stopped, or if none of them can be read.
 pub fn folders(folders: &[WinPath], stop: &AtomicBool) -> Option<u64> {
+    all(folders, stop).map(|(bytes, _)| bytes)
+}
+
+/// How many files there are in these folders.
+pub fn files(folders: &[WinPath]) -> usize {
+    all(folders, &AtomicBool::new(false)).map_or(0, |(_, files)| files)
+}
+
+fn all(folders: &[WinPath], stop: &AtomicBool) -> Option<(u64, usize)> {
     let outer = folders.iter().enumerate().filter(|(i, f)| !folders.iter().enumerate().any(|(j, o)| f.is_inside(o) || (*f == o && j < *i)));
     let mut todo: Vec<PathBuf> = outer.map(|(_, f)| PathBuf::from(f.as_str())).collect();
-    let (mut bytes, mut is_any) = (0, false);
+    let (mut bytes, mut files, mut is_any) = (0, 0, false);
     while let Some(folder) = todo.pop() {
         if stop.load(Ordering::Relaxed) {
             return None;
@@ -26,11 +35,11 @@ pub fn folders(folders: &[WinPath], stop: &AtomicBool) -> Option<u64> {
                 a if a & LINK != 0 => {}
                 _ if info.is_dir() => todo.push(entry.path()),
                 a if a & ELSEWHERE != 0 => {}
-                _ => bytes += info.len(),
+                _ => (bytes, files) = (bytes + info.len(), files + 1),
             }
         }
     }
-    is_any.then_some(bytes)
+    is_any.then_some((bytes, files))
 }
 
 #[cfg(test)]

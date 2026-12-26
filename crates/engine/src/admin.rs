@@ -29,7 +29,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
-    Remove { number: u64, known: Box<Known>, wanted: Vec<Item> },
+    Remove { number: u64, known: Box<Known>, wanted: Vec<Item>, is_installed: bool },
     Undo { number: u64 },
     Forget { numbers: Vec<u64> },
     Switch { switch: Switch, on: bool },
@@ -138,8 +138,9 @@ impl Admin {
         self.is_refused = false;
     }
 
-    pub fn is_refused(&self) -> bool {
-        self.is_refused
+    /// The user has given permission already.
+    pub fn is_open(&self) -> bool {
+        self.line.is_some()
     }
 
     fn connect(&mut self) -> Result<&mut Line, Problem> {
@@ -211,15 +212,21 @@ fn refuse(request: Request) -> Reply {
     }
 }
 
+/// This PC now. When the app could not be uninstalled, as if it were gone.
+pub(crate) fn pc_for(known: &Known, is_installed: bool) -> Pc {
+    let pc = Pc::read();
+    if is_installed { pc.without(&known.installed.app.id) } else { pc }
+}
+
 const ALL_USERS: &[Scope] = &[Scope::Machine];
 
 fn answer(request: Request, home: &Home, folders: &Folders, line: &mut Line) -> Reply {
     match request {
-        Request::Remove { number, known, wanted } => {
+        Request::Remove { number, known, wanted, is_installed } => {
             let (wanted, others): (Vec<Item>, Vec<Item>) = wanted.into_iter().partition(|i| home.scope_of(i, folders) == Scope::Machine);
             let options = Options { id: Some(number), ..Default::default() };
             let mut go_on = |n| line.send(&Reply::Step(n)).and_then(|()| line.receive()).unwrap_or(false);
-            let out = remove::remove_step_by_step(home, &Pc::read(), &known, &wanted, options, &mut go_on);
+            let out = remove::remove_step_by_step(home, &pc_for(&known, is_installed), &known, &wanted, options, &mut go_on);
             let refused = others.into_iter().map(|i| (i, Problem::NotAgreed));
             Reply::Removed { is_any: out.id.is_some(), gone: out.gone, stayed: out.stayed.into_iter().chain(refused).collect() }
         }

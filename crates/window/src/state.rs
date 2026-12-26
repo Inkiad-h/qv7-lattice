@@ -2,11 +2,15 @@
 //! what the engine tells.
 use crate::look::Logo;
 use engine::app::Order;
-use engine::{App, Choice, Day, Origin, Section, Sort};
+pub use engine::keep::{Fate, Past, Settings, Theme};
+use engine::details::Start;
+use engine::{App, Choice, Day, Left, Origin, Section, Sort};
 use gpui::SharedString;
 use gpui_winui::ListViewScrollHandle;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Route {
@@ -39,8 +43,11 @@ pub struct Apps {
     pub all: Rc<Vec<App>>,
     /// False until the first list is there.
     pub is_read: bool,
+    /// All sizes are known that can be known.
+    pub is_measured: bool,
     /// What went wrong with the last reading.
     pub problem: Option<SharedString>,
+    /// By the app's id, also for apps that are gone.
     pub logos: HashMap<String, Logo>,
     pub view: View,
     pub needle: SharedString,
@@ -62,7 +69,7 @@ pub struct Details {
     /// Settings, sign-ins and other data. Nothing while it is being measured.
     pub data: Option<u64>,
     /// What starts the app with Windows, and whether it is on.
-    pub starts: Vec<(String, bool)>,
+    pub starts: Vec<Start>,
     pub services: Vec<(String, bool)>,
     pub came_along: Vec<(String, u64)>,
     pub is_well_known: bool,
@@ -73,32 +80,21 @@ pub struct Details {
 /// An app that waits on the Leftovers page.
 #[derive(Clone)]
 pub struct Waiting {
+    pub id: String,
     pub app: SharedString,
-    pub logo: Option<Logo>,
     pub items: usize,
     pub bytes: u64,
     pub since: u64,
+    /// Nothing in the made-up ones.
+    pub left: Option<Box<Left>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fate {
-    /// Until this day.
-    CanUndo(Day),
-    BroughtBack(Day),
-    Deleted(Day),
-}
-
-#[derive(Clone)]
-pub struct Entry {
-    pub number: u64,
-    pub app: SharedString,
-    pub logo: Option<Logo>,
-    pub items: usize,
-    pub bytes: u64,
-    pub stayed: usize,
-    pub day: Day,
-    pub fate: Fate,
-    pub can_install_again: bool,
+/// Something to tell above a page, until the user closes it or goes on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub is_good: bool,
+    pub title: SharedString,
+    pub text: SharedString,
 }
 
 /// Where an uninstall or a review is.
@@ -155,6 +151,8 @@ pub struct Flow {
     pub stage: Stage,
     pub queue: Vec<Queued>,
     pub sections: Vec<Section>,
+    /// Where each section comes from. Made-up ones come from nowhere.
+    pub lefts: Vec<Left>,
     pub choice: Choice,
     pub keeps_settings: bool,
     /// Groups that are open, by app and kind.
@@ -162,34 +160,23 @@ pub struct Flow {
     pub shows_unknown: bool,
     /// Sections whose leftovers are gone already: how many and how much.
     pub gone: HashMap<usize, (usize, u64)>,
+    /// Sections that were removed and then brought back.
+    pub back: HashSet<usize>,
+    pub sum: crate::act::Sum,
+    /// Only one of several sections is being removed.
+    pub is_part: bool,
+    /// The row of apps has ended, and not all of them could be uninstalled.
+    pub is_over: bool,
     pub stayed: Vec<Stayed>,
+    /// What could not go, by section, for another try.
+    pub rest: Vec<(usize, Vec<rules::Item>)>,
+    /// The numbers to undo each section with.
+    pub undo: HashMap<usize, Vec<u64>>,
+    pub stop: Arc<AtomicBool>,
+    /// News for another flow than this one is ignored.
+    pub number: u64,
     /// Looking for remains of apps that are long gone.
     pub is_older: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Theme {
-    Windows,
-    Light,
-    Dark,
-}
-
-#[derive(Clone, Debug)]
-pub struct Settings {
-    pub notices: bool,
-    pub asks_in_window: bool,
-    pub looks_for_updates: bool,
-    pub keeps_settings: bool,
-    pub days: u32,
-    /// Nothing means no limit.
-    pub gigabytes: Option<u32>,
-    pub theme: Theme,
-}
-
-impl Default for Settings {
-    fn default() -> Settings {
-        Settings { notices: true, asks_in_window: true, looks_for_updates: false, keeps_settings: false, days: 30, gigabytes: Some(5), theme: Theme::Windows }
-    }
 }
 
 /// What lies over the page. Only one at a time.

@@ -1,9 +1,12 @@
 //! Runs an app's own uninstaller and waits until it is really finished.
+use crate::list::Again;
 use catcher::NAME;
 use remove::Problem;
 use rules::WinPath;
 use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -11,6 +14,7 @@ use win::{Folders, Installed, Key, Source, processes};
 use windows::Management::Deployment::PackageManager;
 use windows::core::HSTRING;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -73,9 +77,29 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+/// Windows wants every thread that opens something to sign in first.
+struct Shell(bool);
+
+impl Shell {
+    fn enter() -> Shell {
+        // SAFETY: what succeeds here is undone when this is dropped.
+        Shell(unsafe { CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) } >= 0)
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: goes with the call above, on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
 fn open(verb: Option<&str>, file: &str, words: &str, folder: Option<&Path>) -> Result<Option<Started>, Problem> {
     let (file, words, verb) = (wide(file), wide(words), verb.map(wide));
     let folder = folder.and_then(|f| f.to_str()).map(wide);
+    let _shell = Shell::enter();
     // SAFETY: all texts end with zero and outlive the call.
     unsafe {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -238,6 +262,35 @@ fn wait(app: &Installed, started: Option<Started>, is_passed_on: bool, stop: &At
             }
         }
         std::thread::sleep(LOOK);
+    }
+}
+
+/// True for apps that can go without their own uninstaller. Windows keeps its own
+/// books about the others, and those would be wrong afterwards.
+pub fn can_go_without(app: &Installed) -> bool {
+    matches!(app.source, Source::Desktop { msi_product: None, .. })
+}
+
+/// Starts installing it again, from where it came. Winget works without a window,
+/// so this waits for it. The others open their own. The error is a sentence.
+pub fn install(again: &Again) -> Result<(), String> {
+    match again {
+        Again::Steam(number) => show(&format!("steam://install/{number}")).map_err(|p| p.sentence()),
+        Again::Store(family) => show(&format!("ms-windows-store://pdp/?PFN={family}")).map_err(|p| p.sentence()),
+        Again::Winget(package) => {
+            // It becomes a word of a command line, so it must look like a name.
+            if package.is_empty() || package.starts_with('-') || !package.chars().all(|c| c.is_alphanumeric() || "._-+".contains(c)) {
+                return Err("Winget does not know it by a proper name.".into());
+            }
+            let words = ["install", "--exact", "--id", package, "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"];
+            let ran = Command::new("winget.exe").args(words).creation_flags(0x0800_0000).output().map_err(|_| "Winget is not on this PC.")?;
+            if ran.status.success() {
+                return Ok(());
+            }
+            let text = String::from_utf8_lossy(&ran.stdout).into_owned();
+            let last = text.lines().map(str::trim).rfind(|l| l.chars().filter(|c| c.is_alphabetic()).count() > 8);
+            Err(last.map_or_else(|| "Winget could not install it.".into(), |l| format!("Winget could not install it. {l}")))
+        }
     }
 }
 

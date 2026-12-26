@@ -1,0 +1,440 @@
+//! The way from "Uninstall" to "it is gone", and back again. Everything in here
+//! takes its time, so the window calls it from a thread of its own.
+use crate::admin::{Admin, Reply, Request, pc_for};
+use crate::details::{self, Switch};
+use crate::keep::{Fate, Past, Shelf, too_old};
+use crate::list::{Again, Listed};
+use crate::review::Section;
+use crate::run::{self, End};
+use crate::when::Day;
+use crate::{measure, when};
+use catcher::{Remains, Store};
+use remove::{Home, Options, Outcome, Problem, Scope};
+use rules::Item;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+use win::wait::OnlyOne;
+use win::{Folders, Known, Pc};
+
+/// Windows and the uninstaller tidy up a little after they say that they are done.
+const PAUSE: Duration = Duration::from_millis(1500);
+
+/// What an app left, and where that is written down until the user has decided.
+#[derive(Clone, Debug)]
+pub struct Left {
+    file: PathBuf,
+    /// Seconds since 1970.
+    pub made: u64,
+    pub remains: Remains,
+    pub section: Section,
+}
+
+impl Left {
+    pub fn count(&self) -> usize {
+        self.section.offered().count()
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.section.offered().map(|l| l.bytes).sum()
+    }
+
+    fn id(&self) -> &str {
+        &self.remains.known.installed.app.id
+    }
+}
+
+/// How far an uninstall is, with what was noted about the app: files and entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Uninstalling { files: usize, entries: usize },
+    Looking { files: usize, entries: usize },
+}
+
+#[derive(Clone, Debug)]
+pub enum Ended {
+    Left(Box<Left>),
+    NothingLeft,
+    StillInstalled,
+    NoUninstaller,
+    NeedsRestart,
+    Stopped,
+    Failed(String),
+}
+
+/// How a removal ended.
+#[derive(Clone, Debug, Default)]
+pub struct Removed {
+    pub number: Option<u64>,
+    pub wanted: usize,
+    pub gone: usize,
+    pub bytes: u64,
+    /// What stayed, or pieces of it, and why.
+    pub stayed: Vec<(Item, Problem)>,
+    /// What was wanted and is still there, or not reached.
+    pub rest: Vec<Item>,
+    /// How many would go if the user gave permission.
+    pub refused: usize,
+}
+
+pub struct Work {
+    pub folders: Folders,
+    pub shelf: Shelf,
+    store: Store,
+    home: Home,
+    /// Lets the helper do its part even when this program could do it itself. For tests.
+    pub always_asks: bool,
+    admin: Mutex<Admin>,
+}
+
+fn is_entry(item: &Item) -> bool {
+    item.path().is_none()
+}
+
+impl Work {
+    /// With the usual folders of this user.
+    pub fn new() -> Option<Work> {
+        let folders = Folders::find();
+        let home = Home::usual(&folders, catcher::NAME)?;
+        let folder = Store::usual_folder()?;
+        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default() })
+    }
+
+    /// Then no helper is needed.
+    fn is_admin(&self) -> bool {
+        !self.always_asks && remove::use_admin_rights()
+    }
+
+    /// The helper does one thing at a time.
+    fn admin(&self) -> MutexGuard<'_, Admin> {
+        self.admin.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    fn left(&self, file: &Path, made: u64, remains: Remains) -> Left {
+        Left { file: file.into(), made, section: Section::new(&remains, &self.folders.places), remains }
+    }
+
+    /// Everything that waits for a decision, newest first. Small notes that Windows
+    /// itself made are not worth asking for.
+    pub fn waiting(&self) -> Vec<Left> {
+        let all = self.store.reviews().into_iter().filter(|(_, review)| !review.is_minor());
+        let mut out: Vec<Left> = all.flat_map(|(file, review)| review.apps.into_iter().map(|a| self.left(&file, review.made, a)).collect::<Vec<_>>()).collect();
+        out.retain(|l| l.count() > 0 && !l.remains.is_installed);
+        out.sort_by_key(|l| std::cmp::Reverse(l.made));
+        out
+    }
+
+    /// The apps of this one review.
+    pub fn of_file(&self, file: &Path) -> Vec<Left> {
+        let review = Store::review(file);
+        review.map(|r| r.apps.into_iter().map(|a| self.left(file, r.made, a)).collect()).unwrap_or_default()
+    }
+
+    /// What of it still waits. Nothing when it is settled.
+    pub fn again(&self, left: &Left) -> Option<Left> {
+        self.of_file(&left.file).into_iter().find(|l| l.id() == left.id())
+    }
+
+    /// Notes everything about the app, runs its uninstaller and looks for leftovers.
+    pub fn uninstall(&self, app: &Listed, stop: &AtomicBool, tell: &dyn Fn(At)) -> Ended {
+        // The catcher keeps quiet as long as this lives.
+        let _busy = OnlyOne::new(&catcher::busy());
+        let id = &app.app.id;
+        let pc = Pc::read();
+        // What the catcher saved before is good enough if this fails.
+        let noted = self.store.save(&pc, &[]).and_then(|()| self.store.begin(&self.folders));
+        if let Err(problem) = noted {
+            self.store.log(&format!("could not note everything before uninstalling: {problem}"));
+        }
+        let known = self.store.known(id);
+        let claims = known.iter().flat_map(|k| &k.claims);
+        let entries = claims.clone().map(|c| &c.item).filter(|i| is_entry(i)).collect::<std::collections::BTreeSet<_>>().len();
+        let files = measure::files(&app.installed.app.folders);
+        drop(pc);
+        if stop.load(Ordering::Relaxed) {
+            return Ended::Stopped;
+        }
+        tell(At::Uninstalling { files, entries });
+        match run::uninstall(&app.installed, &self.folders, stop) {
+            Ok(End::Gone) => {}
+            Ok(End::StillInstalled) => return Ended::StillInstalled,
+            Ok(End::NoUninstaller) => return Ended::NoUninstaller,
+            // What must wait for the restart would look like a leftover now.
+            Ok(End::NeedsRestart) => return Ended::NeedsRestart,
+            Ok(End::Stopped) => return Ended::Stopped,
+            Err(why) => return Ended::Failed(why),
+        }
+        tell(At::Looking { files, entries });
+        std::thread::sleep(PAUSE);
+        self.look(id)
+    }
+
+    fn look(&self, id: &str) -> Ended {
+        let pc = Pc::read();
+        if pc.is_installed(id) {
+            return Ended::StillInstalled;
+        }
+        match self.store.check(&pc, &[id.to_string()]) {
+            Ok(Some(file)) => match self.of_file(&file).into_iter().find(|l| l.count() > 0) {
+                Some(left) => Ended::Left(Box::new(left)),
+                None => Ended::NothingLeft,
+            },
+            Ok(None) => Ended::NothingLeft,
+            Err(problem) => Ended::Failed(problem.to_string()),
+        }
+    }
+
+    /// Everything of an app that cannot be uninstalled in its own way.
+    pub fn look_without_uninstaller(&self, app: &Listed) -> Ended {
+        let pc = Pc::read();
+        if !pc.is_installed(&app.app.id) {
+            return self.look(&app.app.id);
+        }
+        match self.store.look_at_installed(pc, &app.app.id) {
+            Ok(file) => match file.and_then(|f| self.of_file(&f).into_iter().find(|l| l.count() > 0)) {
+                Some(left) => Ended::Left(Box::new(left)),
+                None => Ended::Failed("OCD found nothing that it may remove.".into()),
+            },
+            Err(problem) => Ended::Failed(problem.to_string()),
+        }
+    }
+
+    /// Looks for what apps left that went away while nobody was watching.
+    pub fn catch_up(&self) -> bool {
+        if OnlyOne::is_held(&catcher::watching()) || OnlyOne::is_held(&catcher::busy()) {
+            return false;
+        }
+        let index = self.store.index();
+        if index.is_empty() {
+            return false;
+        }
+        let (now, complete) = win::installed_in(&self.folders, &win::UNINSTALL_KEYS);
+        let gone: Vec<String> = index.iter().map(|i| &i.app.id).filter(|id| !now.iter().any(|n| n.app.id == **id)).cloned().collect();
+        if !complete || gone.is_empty() {
+            return false;
+        }
+        matches!(self.store.check(&Pc::read(), &gone), Ok(Some(_)))
+    }
+
+    /// Removes these leftovers. `go_on` hears how many are done, and can end it.
+    pub fn remove(&self, left: &Left, wanted: &[Item], again: Option<Again>, go_on: &mut dyn FnMut(usize) -> bool) -> Removed {
+        let known = &left.remains.known;
+        // The catcher must not take this for an uninstall by somebody else.
+        let _busy = left.remains.is_installed.then(|| OnlyOne::new(&catcher::busy()));
+        let removed = self.remove_items(known, wanted, left.remains.is_installed, go_on);
+        let size = |item: &Item| left.remains.found.iter().find(|f| f.item == *item).map_or(0, |f| f.size.bytes);
+        let done = self.note(known, wanted, removed, again, &size);
+        // What was not reached stays on the list, like what could not go.
+        let is_gone = |item: &Item| done.1.contains(item);
+        let stayed: Vec<Item> = wanted.iter().filter(|i| !is_gone(i)).cloned().collect();
+        if let Err(problem) = self.store.settle_app(&left.file, left.id(), &stayed) {
+            self.store.log(&format!("the review could not be updated: {problem}"));
+        }
+        if left.remains.is_installed && !run::is_listed(&known.installed) {
+            _ = self.store.forget(&[left.id().to_string()]);
+        }
+        Removed { rest: stayed, ..done.0 }
+    }
+
+    fn remove_items(&self, known: &Known, wanted: &[Item], is_installed: bool, go_on: &mut dyn FnMut(usize) -> bool) -> (u64, Outcome, bool) {
+        let number = remove::free_id(&self.home);
+        let options = Options { id: Some(number), ..Default::default() };
+        let is_shared = |i: &&Item| self.home.scope_of(i, &self.folders) == Scope::Machine;
+        let (shared, own): (Vec<&Item>, Vec<&Item>) = wanted.iter().partition(is_shared);
+        let cloned = |items: &[&Item]| items.iter().map(|i| (*i).clone()).collect::<Vec<Item>>();
+        // As administrator, one program can do all of it.
+        if shared.is_empty() || self.is_admin() {
+            let out = remove::remove_step_by_step(&self.home, &pc_for(known, is_installed), known, wanted, options, go_on);
+            let is_shared = out.id.is_some() && !shared.is_empty();
+            return (number, out, is_shared);
+        }
+        let mut out = Outcome::default();
+        let mut goes_on = true;
+        let request = Request::Remove { number, known: Box::new(known.clone()), wanted: cloned(&shared), is_installed };
+        let mut step = |n| {
+            goes_on = go_on(n);
+            goes_on
+        };
+        let answer = self.admin().ask(&request, &mut step);
+        let mut is_kept_there = false;
+        match answer {
+            Ok(Reply::Removed { is_any, gone, stayed }) => {
+                (out.gone, out.stayed, is_kept_there) = (gone, stayed, is_any);
+            }
+            _ => out.stayed = shared.iter().map(|i| ((*i).clone(), Problem::NeedsAdmin)).collect(),
+        }
+        out.id = is_kept_there.then_some(number);
+        if goes_on && !own.is_empty() {
+            let more = remove::remove_step_by_step(&self.home, &pc_for(known, is_installed), known, &cloned(&own), options, &mut |n| go_on(shared.len() + n));
+            out.id = out.id.or(more.id);
+            out.gone.extend(more.gone);
+            out.stayed.extend(more.stayed);
+        }
+        (number, out, is_kept_there)
+    }
+
+    /// Writes it into the history. Also gives what is gone.
+    fn note(&self, known: &Known, wanted: &[Item], (_, out, needs_admin): (u64, Outcome, bool), again: Option<Again>, size: &dyn Fn(&Item) -> u64) -> (Removed, Vec<Item>) {
+        let mut gone = out.gone;
+        // It went away in some other way.
+        gone.extend(out.stayed.iter().filter(|(i, p)| *p == Problem::Gone && wanted.contains(i)).map(|(i, _)| i.clone()));
+        let stayed: Vec<_> = out.stayed.into_iter().filter(|(_, p)| *p != Problem::Gone).collect();
+        let removed = Removed {
+            number: out.id,
+            wanted: wanted.len(),
+            gone: gone.len(),
+            bytes: gone.iter().map(size).sum(),
+            rest: vec![],
+            refused: stayed.iter().filter(|(_, p)| *p == Problem::NeedsAdmin).count(),
+            stayed,
+        };
+        if let Some(number) = removed.number {
+            let app = &known.installed.app;
+            let past = Past {
+                number,
+                app: app.name.clone(),
+                app_id: app.id.clone(),
+                items: removed.gone,
+                bytes: removed.bytes,
+                stayed: removed.wanted - removed.gone,
+                fate: Fate::Kept,
+                again,
+                needs_admin,
+            };
+            if let Err(problem) = self.shelf.change_history(|all| all.push(past)) {
+                self.store.log(&format!("the history could not be written: {problem}"));
+            }
+        }
+        (removed, gone)
+    }
+
+    /// The user keeps everything. It will not be asked about again.
+    pub fn keep_all(&self, left: &Left) {
+        if let Err(problem) = self.store.settle_app(&left.file, left.id(), &[]) {
+            self.store.log(&format!("the review could not be put away: {problem}"));
+        }
+    }
+
+    /// Windows may ask for permission once more.
+    pub fn ask_again(&self) {
+        self.admin().ask_again();
+    }
+
+    fn past(&self, number: u64) -> Option<Past> {
+        self.shelf.history().into_iter().find(|p| p.number == number)
+    }
+
+    fn set_fate(&self, numbers: &[u64], fate: Fate) {
+        let change = |all: &mut Vec<Past>| all.iter_mut().filter(|p| numbers.contains(&p.number)).for_each(|p| p.fate = fate);
+        if let Err(problem) = self.shelf.change_history(change) {
+            self.store.log(&format!("the history could not be written: {problem}"));
+        }
+    }
+
+    /// Brings a removal back. Gives what could not come back, and why.
+    pub fn undo(&self, number: u64) -> Result<Vec<(Item, Problem)>, Problem> {
+        let is_shared = self.past(number).is_none_or(|p| p.needs_admin);
+        let is_admin = self.is_admin();
+        let mut problems = Vec::new();
+        let mut is_any = false;
+        let mut take = |result: Result<Vec<(Item, Problem)>, Problem>| match result {
+            Ok(more) => {
+                is_any = true;
+                problems.extend(more);
+                Ok(())
+            }
+            // There is no such part.
+            Err(Problem::Gone) => Ok(()),
+            Err(problem) => Err(problem),
+        };
+        if is_admin {
+            take(remove::undo(&self.home, &self.folders, number))?;
+        } else {
+            // The part that can fail comes first, so that a no leaves all as it was.
+            if is_shared {
+                self.admin().ask_again();
+                let reply = self.admin().ask(&Request::Undo { number }, &mut |_| true)?;
+                take(if let Reply::Undone(result) = reply { result } else { Err(Problem::NeedsAdmin) })?;
+            }
+            take(remove::undo_in(&self.home, &self.folders, number, &[Scope::User]))?;
+        }
+        if !is_any {
+            return Err(Problem::Gone);
+        }
+        // What is gone for good will not come back by trying again.
+        if problems.iter().all(|(_, p)| *p == Problem::GoneForGood) {
+            self.set_fate(&[number], Fate::BroughtBack(Day::today()));
+        }
+        Ok(problems)
+    }
+
+    /// Deletes these removals for good. Gives those that are still there.
+    pub fn delete(&self, numbers: &[u64]) -> Vec<u64> {
+        let history = self.shelf.history();
+        let is_shared = |n: &u64| history.iter().find(|p| p.number == *n).is_none_or(|p| p.needs_admin);
+        let (shared, own): (Vec<u64>, Vec<u64>) = numbers.iter().partition(|n| is_shared(n));
+        let mut done: Vec<u64> = Vec::new();
+        if !shared.is_empty() {
+            done = if self.is_admin() {
+                shared.into_iter().filter(|n| self.forget(*n, &[Scope::Machine])).collect()
+            } else {
+                self.admin().ask_again();
+                match self.admin().ask(&Request::Forget { numbers: shared }, &mut |_| true) {
+                    Ok(Reply::Forgotten(done)) => done,
+                    _ => vec![],
+                }
+            };
+        }
+        done.extend(own);
+        done.retain(|n| self.forget(*n, &[Scope::User]));
+        self.set_fate(&done, Fate::Deleted(Day::today()));
+        numbers.iter().filter(|n| !done.contains(n)).copied().collect()
+    }
+
+    fn forget(&self, number: u64, scopes: &[Scope]) -> bool {
+        matches!(remove::forget_in(&self.home, &self.folders, number, scopes), Ok(()) | Err(Problem::Gone))
+    }
+
+    /// Deletes what is too old, or too much. What needs permission waits until the
+    /// user has given it for something else.
+    pub fn tidy(&self) {
+        // Nobody asks about these again, because the app is still there.
+        let is_old = |made: u64| made + 86_400 < when::now();
+        for (file, review) in self.store.reviews().into_iter().filter(|(_, r)| is_old(r.made)) {
+            for app in review.apps.iter().filter(|a| a.is_installed) {
+                _ = self.store.settle_app(&file, &app.known.installed.app.id, &[]);
+            }
+        }
+        let history = self.shelf.history();
+        let old = too_old(&history, &self.shelf.settings(), Day::today());
+        let is_shared = |n: &u64| history.iter().any(|p| p.number == *n && p.needs_admin);
+        let can_ask = self.admin().is_open() || self.is_admin();
+        let now: Vec<u64> = old.into_iter().filter(|n| can_ask || !is_shared(n)).collect();
+        if !now.is_empty() {
+            self.delete(&now);
+        }
+    }
+
+    pub fn switch(&self, switch: &Switch, on: bool) -> Result<(), Problem> {
+        if !switch.needs_admin() || self.is_admin() {
+            return details::switch(switch, on);
+        }
+        self.admin().ask_again();
+        match self.admin().ask(&Request::Switch { switch: switch.clone(), on }, &mut |_| true)? {
+            Reply::Switched(None) => Ok(()),
+            Reply::Switched(Some(problem)) => Err(problem),
+            _ => Err(Problem::NeedsAdmin),
+        }
+    }
+
+    /// Removes a line from the history.
+    pub fn drop_line(&self, number: u64) -> Vec<Past> {
+        self.shelf.change_history(|all| all.retain(|p| p.number != number || p.fate == Fate::Kept)).unwrap_or_else(|_| self.shelf.history())
+    }
+}
+
+/// When it can be undone until, from now on.
+pub fn until(days: u32) -> Day {
+    Day(Day::of(when::now()).0 + days as i32)
+}

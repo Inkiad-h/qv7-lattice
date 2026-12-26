@@ -3,6 +3,7 @@
 use crate::look::Logo;
 use crate::shell::Shell;
 use crate::state::*;
+use engine::details::{Start, Switch};
 use engine::review::Sign;
 use engine::{App, Choice, Day, Group, Line, Origin, Section, Sort};
 use gpui::Context;
@@ -62,21 +63,34 @@ fn fill(shell: &mut Shell) {
     };
     shell.apps = Apps { all: Rc::new(APPS.iter().map(app).collect()), is_read: true, ..Default::default() };
     shell.apps.logos = APPS.iter().map(|a| (a.0.to_string(), drawn(a.6))).collect();
-    let wait = |app: &'static str, items, size, since, picture| Waiting { app: app.into(), logo: Some(drawn(picture)), items, bytes: mb(size), since };
-    shell.waiting = vec![
-        wait("Tandem Radio", 14, 48.2, NOW - 18 * 60, (0x19B39A, 0x0B7C6C, glyphs::RADIO_BULLET)),
-        wait("Vault Keys", 6, 3.1, NOW - 86_400, (0x5B6B86, 0x36435B, glyphs::LOCK)),
-        wait("Day Planner", 9, 112.6, NOW - 5 * 86_400, (0xFF5A7A, 0xD1264F, glyphs::CALENDAR)),
+    let gone: [(&str, (u32, u32, Glyph)); 6] = [
+        ("Tandem Radio", (0x19B39A, 0x0B7C6C, glyphs::RADIO_BULLET)),
+        ("Vault Keys", (0x5B6B86, 0x36435B, glyphs::LOCK)),
+        ("Day Planner", (0xFF5A7A, 0xD1264F, glyphs::CALENDAR)),
+        ("Reef Maps", (0x35B36B, 0x127A3F, glyphs::MAP_PIN)),
+        ("Frame Shop", (0xE667C0, 0x8E3CE0, glyphs::PICTURE)),
+        ("Abacus", (0x5A8BFF, 0x2F4FD6, glyphs::CALCULATOR)),
     ];
-    let entry = |number, app: &'static str, items, size, stayed, day, fate, can_install_again, picture| Entry {
-        number, app: app.into(), logo: Some(drawn(picture)), items, bytes: mb(size), stayed, day, fate, can_install_again,
+    shell.apps.logos.extend(gone.map(|(app, picture)| (app.to_string(), drawn(picture))));
+    let wait = |app: &'static str, items, size, since| Waiting { id: app.into(), app: app.into(), items, bytes: mb(size), since, left: None };
+    shell.waiting = vec![wait("Tandem Radio", 14, 48.2, NOW - 18 * 60), wait("Vault Keys", 6, 3.1, NOW - 86_400), wait("Day Planner", 9, 112.6, NOW - 5 * 86_400)];
+    let past = |days: u64, app: &str, items, size, stayed, fate, has_source: bool| Past {
+        number: NOW - days * 86_400,
+        app: app.into(),
+        app_id: app.into(),
+        items,
+        bytes: mb(size),
+        stayed,
+        fate,
+        again: has_source.then(|| engine::Again::Winget("Made.Up".into())),
+        needs_admin: false,
     };
     shell.history = vec![
-        entry(5, "Nimbus Recorder", 31, 226.8, 0, day(2026, 12, 27), Fate::CanUndo(day(2027, 1, 26)), true, APPS[7].6),
-        entry(4, "Reef Maps", 12, 64.0, 0, day(2026, 12, 18), Fate::CanUndo(day(2027, 1, 17)), true, (0x35B36B, 0x127A3F, glyphs::MAP_PIN)),
-        entry(3, "Frame Shop", 58, 931.5, 2, day(2026, 12, 9), Fate::CanUndo(day(2027, 1, 8)), false, (0xE667C0, 0x8E3CE0, glyphs::PICTURE)),
-        entry(2, "Quill Notes", 8, 5.2, 0, day(2026, 12, 3), Fate::BroughtBack(day(2026, 12, 4)), false, APPS[11].6),
-        entry(1, "Abacus", 15, 38.1, 0, day(2026, 11, 20), Fate::Deleted(day(2026, 12, 21)), false, (0x5A8BFF, 0x2F4FD6, glyphs::CALCULATOR)),
+        past(0, "Nimbus Recorder", 31, 226.8, 0, Fate::Kept, true),
+        past(9, "Reef Maps", 12, 64.0, 0, Fate::Kept, true),
+        past(18, "Frame Shop", 58, 931.5, 2, Fate::Kept, false),
+        past(24, "Quill Notes", 8, 5.2, 0, Fate::BroughtBack(day(2026, 12, 4)), false),
+        past(37, "Abacus", 15, 38.1, 0, Fate::Deleted(day(2026, 12, 21)), false),
     ];
 }
 
@@ -84,7 +98,11 @@ fn details(id: &str) -> Details {
     Details {
         id: id.into(),
         data: Some(mb(226.8)),
-        starts: vec![("Nimbus Recorder".into(), true)],
+        starts: vec![Start {
+            name: "Nimbus Recorder".into(),
+            is_on: true,
+            switch: Switch::Store { key: RegPath::new(Hive::User, "Made up").expect("a key") },
+        }],
         services: vec![("Nimbus Update Service".into(), true)],
         came_along: vec![("Nimbus Updater".into(), mb(14.2))],
         is_well_known: true,
@@ -118,7 +136,7 @@ fn nimbus() -> Section {
         line(folder(r"C:\Program Files\Nimbus Recorder"), Sort::Program, r"C:\Program Files\Nimbus Recorder", "This is the folder the app was installed in.", 97.4, true),
         line(folder(r"C:\ProgramData\Nimbus Recorder"), Sort::Program, r"C:\ProgramData\Nimbus Recorder", "The app's installer recorded that it created this.", 20.8, true),
         line(folder(r"C:\Program Files\Common Files\Nimbus\codecs"), Sort::Program, r"Common Files\Nimbus\codecs", "Its files are signed by the app's publisher.", 0.7, true),
-        line(folder(r"C:\ProgramData\Nimbus Recorder.log"), Sort::Program, "Nimbus Recorder.log", "It has exactly the app's name.", 0.1, true),
+        line(Item::File(WinPath::parse(r"C:\ProgramData\Nimbus Recorder.log").expect("a full path")), Sort::Program, "Nimbus Recorder.log", "It has exactly the app's name.", 0.1, true),
     ];
     let mut shortcuts = many(Sort::Shortcuts, 3, 0., "Start menu");
     shortcuts[2].name = "Desktop: Nimbus Recorder".into();
@@ -157,22 +175,9 @@ fn small(app: &str, groups: &[(Sort, usize, f64)]) -> Section {
 }
 
 pub fn flow(stage: Stage, sections: Vec<Section>) -> Flow {
-    let choice = Choice::suggested(&sections, false);
-    Flow {
-        from: Route::Apps,
-        name: "Nimbus Recorder".into(),
-        ids: vec!["Nimbus Recorder".into()],
-        stage,
-        queue: vec![],
-        sections,
-        choice,
-        keeps_settings: false,
-        open: Default::default(),
-        shows_unknown: false,
-        gone: Default::default(),
-        stayed: vec![],
-        is_older: false,
-    }
+    let mut flow = Flow::new(Route::Apps, "Nimbus Recorder".into(), vec!["Nimbus Recorder".into()], stage);
+    (flow.choice, flow.sections) = (Choice::suggested(&sections, false), sections);
+    flow
 }
 
 fn three() -> Vec<Section> {

@@ -1,0 +1,55 @@
+//! Lets the engine work in threads of its own, and brings its news to the window.
+use crate::shell::Shell;
+use engine::Work;
+use gpui::Context;
+use std::sync::Arc;
+
+enum News<M, T> {
+    Step(M),
+    End(T),
+}
+
+/// Tells the window how far the work is.
+pub type Tell<'a, M> = &'a (dyn Fn(M) + Sync);
+
+impl Shell {
+    /// Does something that takes time. `heard` gets every step and `done` the result.
+    pub fn work_on<M: Send + 'static, T: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Work, Tell<M>) -> T + Send + 'static,
+        heard: impl Fn(&mut Shell, M, &mut Context<Shell>) + 'static,
+        done: impl FnOnce(&mut Shell, T, &mut Context<Shell>) + 'static,
+    ) {
+        // Without it, the window only shows made-up apps.
+        let Some(work) = self.work.clone() else { return };
+        let (send, news) = async_channel::unbounded();
+        std::thread::spawn(move || {
+            let work: Arc<Work> = work;
+            let result = job(&work, &|step| _ = send.send_blocking(News::Step(step)));
+            _ = send.send_blocking(News::End(result));
+        });
+        cx.spawn(async move |this, cx| {
+            let mut done = Some(done);
+            while let Ok(one) = news.recv().await {
+                let is_open = this.update(cx, |this, cx| match one {
+                    News::Step(step) => heard(this, step, cx),
+                    News::End(result) => {
+                        if let Some(done) = done.take() {
+                            done(this, result, cx);
+                        }
+                    }
+                });
+                // The window is closed.
+                if is_open.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn work<T: Send + 'static>(&self, cx: &mut Context<Self>, job: impl FnOnce(&Work) -> T + Send + 'static, done: impl FnOnce(&mut Shell, T, &mut Context<Shell>) + 'static) {
+        self.work_on(cx, move |work, _: Tell<()>| job(work), |_, (), _| {}, done);
+    }
+}

@@ -11,7 +11,7 @@ use gpui_winui::text::TypeRamp;
 use gpui_winui::theme::{Thickness, keys};
 use gpui_winui::{
     Button, CheckBox, DropDownButton, Flyout, HyperlinkButton, InfoBar, InfoBarSeverity, ListView, MenuFlyout, MenuFlyoutItem, MenuFlyoutSeparator,
-    ProgressRing, SelectionMode, SelectorBar, SelectorBarItem, ToggleMenuFlyoutItem, ToggleSwitch, ToolTip, ToolTipExt,
+    ProgressRing, SelectionMode, SelectorBar, SelectorBarItem, ToggleMenuFlyoutItem, ToolTip, ToolTipExt,
 };
 use std::rc::Rc;
 
@@ -60,13 +60,13 @@ fn spoken(app: &Installed) -> SharedString {
     parts.into_iter().flatten().collect::<Vec<_>>().join(", ").into()
 }
 
-fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], cx: &App) -> AnyElement {
+fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], is_measured: bool, cx: &App) -> AnyElement {
     let cell = |column: &Column| {
         let base = div().w(px(column.width())).flex_none().truncate().text_color(quiet(cx));
         let base = if *column == Column::Size { base.text_right() } else { base };
         match column {
             // A grey block says that the size is still coming.
-            Column::Size if app.size.is_none() => base.flex().justify_end().child(
+            Column::Size if app.size.is_none() && !is_measured => base.flex().justify_end().child(
                 div().w(px(56.)).h(px(12.)).rounded(px(4.)).bg(color(keys::CONTROL_FILL_COLOR_SECONDARY_BRUSH, cx)),
             ),
             _ => base.child(column.text(app)),
@@ -252,7 +252,7 @@ impl Shell {
 
     fn list(&self, shown: Rc<Vec<Installed>>, columns: Vec<Column>, cx: &mut Context<Self>) -> AnyElement {
         let (names, rows) = (shown.clone(), shown.clone());
-        let logos = Rc::new(self.apps.logos.clone());
+        let (logos, is_measured) = (Rc::new(self.apps.logos.clone()), self.apps.is_measured);
         let this = cx.entity();
         let is_marked = |a: &Installed| {
             if self.apps.is_choosing { self.apps.picked.contains(&a.id) } else { self.apps.open.as_ref().is_some_and(|o| o.id == a.id) }
@@ -260,11 +260,11 @@ impl Shell {
         let selected: Vec<usize> = (0..shown.len()).filter(|i| is_marked(&shown[*i])).collect();
         let list = ListView::new("apps", shown.len(), move |i, _, cx| {
             // The list can be shorter than what is still being drawn.
-            rows.get(i).map_or_else(|| div().into_any_element(), |app| row(app, logos.get(&app.id), &columns, cx))
+            rows.get(i).map_or_else(|| div().into_any_element(), |app| row(app, logos.get(&app.id), &columns, is_measured, cx))
         })
         .item_label(move |i| names.get(i).map(spoken).unwrap_or_default())
         .accessibility_label("Installed apps")
-        .item_padding(Thickness::new(12., 0., 12., 0.))
+        .item_padding(Thickness::new(13., 0., 20., 0.))
         .selection_mode(if self.apps.is_choosing { SelectionMode::Multiple } else { SelectionMode::Single })
         .selected(selected)
         .track_scroll(&self.apps.scroll);
@@ -364,7 +364,7 @@ impl Shell {
         let bar = div().min_h(px(36.)).flex().flex_wrap().items_center().justify_between().when(!is_tight, |d| d.flex_nowrap()).child(self.views(cx)).child(
             div().flex().flex_none().items_center().gap(px(4.)).children(tools),
         );
-        let head = div().flex_none().px(px(edge)).pt(px(24.)).child(look::title("Apps", cx)).child(div().mt(px(8.)).children(self.search_on_page(window, cx)).child(bar));
+        let head = div().flex_none().px(px(edge)).pt(px(24.)).child(look::title("Apps", cx)).children(self.notice_bar(cx)).child(div().mt(px(8.)).children(self.search_on_page(window, cx)).child(bar));
         let problem = self.apps.problem.clone().map(|text| {
             let bar = InfoBar::new("problem").severity(InfoBarSeverity::Warning).title("The list may be old").message(text).closable(false);
             div().px(px(edge)).pt(px(8.)).child(bar)
@@ -397,7 +397,8 @@ impl Shell {
         let this = cx.entity();
         let close = this.clone();
         let close = is_pane.then(|| {
-            icon_button("close-pane", glyphs::CHROME_CLOSE, "Close", move |_, cx| {
+            let button = Button::new("close-pane").subtle().padding(Thickness::new(10., 10., 10., 10.)).accessibility_label("Close").content(icon(glyphs::CHROME_CLOSE, 12.).into_any_element());
+            button.on_click(move |_, _, cx| {
                 close.update(cx, |this, cx| {
                     this.apps.open = None;
                     cx.notify();
@@ -417,14 +418,14 @@ impl Shell {
             .child(fact("Source", app.origin.name().into()))
             .child(fact("Installed", app.installed.map_or_else(unknown, |d| d.long())))
             .child(fact("Last used", app.used.map_or_else(unknown, |d| d.ago())))
-            .child(fact("Size", app.size.map_or_else(|| "Counting".into(), words::size)))
+            .child(fact("Size", app.size.map_or_else(|| if self.apps.is_measured { unknown() } else { "Counting".into() }, words::size)))
             .child(fact("Settings and data", more.data.map_or_else(|| "Counting".into(), |b| if b == 0 { "None found".into() } else { words::size(b) })));
 
         let mut does: Vec<AnyElement> = Vec::new();
-        for (i, (name, on)) in more.starts.iter().enumerate() {
+        for (i, start) in more.starts.iter().enumerate() {
             let (this, id) = (this.clone(), more.id.clone());
-            let about = if more.starts.len() > 1 { name.clone() } else { "Each time you sign in".into() };
-            let switch = ToggleSwitch::new(("start", i)).is_on(*on).on_content("").off_content("").accessibility_label(format!("{} starts with Windows", app.name));
+            let about = if more.starts.len() > 1 { start.name.clone() } else { "Each time you sign in".into() };
+            let switch = look::switch(("start", i)).is_on(start.is_on).on_content("").off_content("").accessibility_label(format!("{} starts with Windows", app.name));
             let switch = switch.on_change(move |on, _, cx| this.update(cx, |this, cx| this.switch_start(&id, i, on, cx)));
             does.push(div().id(("starts", i)).flex().items_center().justify_between().gap(px(12.)).child(two_lines("Starts with Windows", about, cx)).child(div().w(px(40.)).flex_none().child(switch)).into_any_element());
         }

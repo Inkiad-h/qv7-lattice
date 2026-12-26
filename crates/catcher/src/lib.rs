@@ -19,6 +19,22 @@ use win::{Folders, Installed, installed_in};
 /// Code name. For the real name, change this and the two `[[bin]]` names.
 pub const NAME: &str = "OCD";
 
+/// Held by the window while it uninstalls something itself. Until it has looked for
+/// the leftovers, the catcher keeps quiet.
+pub fn busy() -> String {
+    format!(r"Local\{NAME}-uninstalling")
+}
+
+/// Held by the catcher as long as it runs.
+pub fn watching() -> String {
+    format!(r"Local\{NAME}-catcher")
+}
+
+/// Setting this event ends the catcher.
+pub fn stop() -> String {
+    format!(r"Local\{NAME}-catcher-stop")
+}
+
 /// Changes come in bursts. The list is read after a short pause.
 const PAUSE: Duration = Duration::from_millis(1500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
