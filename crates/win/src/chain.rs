@@ -31,7 +31,7 @@ pub(crate) fn made_or_written(item: &Item) -> Option<u64> {
         Item::Folder(path) | Item::File(path) => made_at(path.as_str().as_ref()),
         Item::Key(key) | Item::Value(key, _) => written_at(key),
         Item::Service(name) => written_at(&RegPath::new(Hive::Machine, &format!(r"{SERVICES}\{name}"))?),
-        Item::Task(_) | Item::PathPart(..) => None,
+        Item::Task(_) | Item::PathPart(..) | Item::Package(_) => None,
     }
 }
 

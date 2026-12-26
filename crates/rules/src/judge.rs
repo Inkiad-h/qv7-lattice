@@ -134,12 +134,15 @@ pub struct World {
     paths: BTreeMap<String, Vec<usize>>,
     /// Who uses which registry key, service or task, sorted by name.
     others: BTreeMap<String, Vec<usize>>,
+    /// The same for entries of file extensions of which there is only a record.
+    noted: BTreeMap<String, Vec<usize>>,
 }
 
 fn other_key(item: &Item) -> String {
     match item {
         Item::Service(name) => format!("service {}", name.to_lowercase()),
         Item::Task(name) => format!("task {}", name.to_lowercase()),
+        Item::Package(name) => format!("package {}", name.to_lowercase()),
         Item::Key(k) => k.key().into(),
         // A value sits below its key. The bar keeps it apart from a subkey.
         Item::Value(k, name) => format!(r"{}\|{}", k.key(), name.to_lowercase()),
@@ -185,7 +188,13 @@ impl World {
         // A similar name is no reason to say an app uses something. That case is
         // handled by name in `judge`, where it can only make us more careful.
         for claim in claims.iter().filter(|c| c.evidence.strength() > Strength::Weak && !is_for_all(c)) {
-            let map = if claim.item.path().is_some() { &mut self.paths } else { &mut self.others };
+            // An installer's record says what it wrote once. The registry says what is there.
+            let is_record = matches!(claim.evidence, Evidence::MsiRecord | Evidence::InnoRecord | Evidence::NsisRecord);
+            let map = match claim.item.path() {
+                Some(_) => &mut self.paths,
+                None if is_record && Places::is_in_extension(&claim.item) => &mut self.noted,
+                None => &mut self.others,
+            };
             let list = map.entry(other_key(&claim.item)).or_default();
             if list.last() != Some(&who) {
                 list.push(who);
@@ -200,16 +209,18 @@ impl World {
         a.id == b.id || (same_name(&a.name, &b.name) && a.version == b.version && a.folders.iter().any(overlap))
     }
 
-    fn other_user_of(&self, app: &App, item: &Item) -> Option<&App> {
+    /// `only_ours` says that all that is in this file extension now is the app's.
+    fn other_user_of(&self, app: &App, item: &Item, only_ours: bool) -> Option<&App> {
         let key = other_key(item);
         let map = if item.path().is_some() { &self.paths } else { &self.others };
-        near(map, &key).map(|who| &self.living[who]).find(|other| !Self::is_same_app(app, other))
+        let noted = (!only_ours).then(|| near(&self.noted, &key)).into_iter().flatten();
+        near(map, &key).chain(noted).map(|who| &self.living[who]).find(|other| !Self::is_same_app(app, other))
     }
 
     /// True when this installed app is known to use exactly this.
     pub fn uses(&self, app: &App, item: &Item) -> bool {
-        let map = if item.path().is_some() { &self.paths } else { &self.others };
-        map.get(&other_key(item)).is_some_and(|who| who.iter().any(|w| self.living[*w].id == app.id))
+        let maps = if item.path().is_some() { vec![&self.paths] } else { vec![&self.others, &self.noted] };
+        maps.iter().filter_map(|map| map.get(&other_key(item))).flatten().any(|w| self.living[*w].id == app.id)
     }
 
     fn other_version_of(&self, app: &App) -> Option<&App> {
@@ -283,7 +294,7 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
     if claims.iter().any(|c| c.shared) {
         return keep(Veto::SharedByInstaller);
     }
-    if let Some(other) = world.other_user_of(app, item) {
+    if let Some(other) = world.other_user_of(app, item, facts.only_own_types && Places::is_part_of_extension(item)) {
         return keep(Veto::UsedBy(other.name.clone()));
     }
     let is_own = claims.iter().any(|c| is_tied_to_this_copy(app, c));
@@ -423,6 +434,10 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
     if arrived && facts.leads_nowhere {
         return result(Rating::Safe, Some("What it is about is gone.".into()));
     }
+    // Nothing opens with a file type that does not exist.
+    if facts.only_own_types && facts.leads_nowhere && matches!(item, Item::Value(..)) && Places::is_slot(item) {
+        return result(Rating::Safe, Some("The file type that it names is gone.".into()));
+    }
     if !arrived && Places::is_slot(item) {
         return result(Rating::CheckFirst, Some("Another app may have been set here before this one.".into()));
     }
@@ -447,6 +462,11 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
     };
     if facts.is_empty && (kinds.contains(&Evidence::SameName) || (arrived && has_makers_name)) {
         return result(Rating::Safe, Some("There is nothing in it.".into()));
+    }
+    // It is the only thing that cannot be brought back, so nothing less than proof will do.
+    if let Item::Package(_) = item {
+        let rating = if proven { Rating::Safe } else { Rating::CheckFirst };
+        return result(rating, Some("It cannot be brought back, but installing the app again brings a new one.".into()));
     }
     if proven || strong.len() >= 2 {
         let names: Vec<&str> = facts.keeps.iter().map(WinPath::name).take(5).collect();

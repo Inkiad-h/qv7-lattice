@@ -17,6 +17,8 @@ pub enum Item {
     Task(String),
     /// One folder inside a PATH variable. The rest of the variable stays.
     PathPart(RegPath, WinPath),
+    /// A small package that a normal app registered, by its full name.
+    Package(String),
 }
 
 impl Item {
@@ -59,6 +61,7 @@ impl std::fmt::Display for Item {
             Item::Service(n) => write!(f, "service {n}"),
             Item::Task(n) => write!(f, "task {n}"),
             Item::PathPart(k, p) => write!(f, "{p} in PATH ({k})"),
+            Item::Package(n) => write!(f, "package {n}"),
         }
     }
 }

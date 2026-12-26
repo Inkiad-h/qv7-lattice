@@ -101,7 +101,19 @@ pub fn score(before: &[Item], after: &[Item], found: &[Found], packages: &[(Stri
     if !of_package.is_empty() {
         score.left += 1;
         score.places += 1;
-        score.missed.push(format!("helper package {} is still registered, in {} places", packages[0].0, of_package.len()));
+        let (name, hash) = &packages[0];
+        let found = shown.iter().find(|f| matches!(&f.item, Item::Package(full) if full.starts_with(name.as_str()) && full.ends_with(hash.as_str())));
+        let is_ticked = found.is_some_and(|f| f.verdict.ticked);
+        let line = format!("helper package {name} is still registered, in {} places", of_package.len());
+        score.shown += f64::from(u8::from(found.is_some()));
+        score.places_shown += f64::from(u8::from(found.is_some()));
+        score.ticked += f64::from(u8::from(is_ticked));
+        score.places_ticked += f64::from(u8::from(is_ticked));
+        match found {
+            None => score.missed.push(line),
+            Some(_) if !is_ticked => score.unticked.push(line),
+            Some(_) => {}
+        }
     }
     for f in &shown {
         if let Some(old) = before.iter().find(|b| f.takes(b)) {
@@ -142,6 +154,7 @@ pub fn exists(item: &Item, after: &[Item]) -> bool {
         Item::Key(k) => !matches!(Key::open(k), Err(Problem::Missing)),
         Item::Value(k, name) => Key::open(k).is_ok_and(|key| key.get("", name).is_some()),
         Item::Service(_) | Item::PathPart(..) => after.contains(item),
+        Item::Package(name) => Key::open_at(win::STORE_KEY.0, &format!(r"{}\{name}", win::STORE_KEY.1)).is_ok(),
         Item::Task(name) => std::env::var("SystemRoot").is_ok_and(|w| std::path::Path::new(&format!(r"{w}\System32\Tasks{name}")).exists()),
     }
 }

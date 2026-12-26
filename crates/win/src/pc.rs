@@ -370,6 +370,10 @@ impl Pc {
         let running: Vec<WinPath> = self.running.iter().map(|r| r.file.clone()).collect();
         let installed = time_from_windows(known.installed.changed);
         let (types, own_ends) = (own_types(all), own_ends(all));
+        // They go together with the app.
+        let packages: Vec<&str> = registered.keys().filter(|i| all.iter().any(|c| c.item == ***i && c.evidence == Evidence::PointsIntoApp))
+            .filter_map(|i| if let Item::Package(name) = i { Some(name.as_str()) } else { None }).collect();
+        let own_keys: HashSet<&str> = all.iter().filter(|c| c.evidence == Evidence::PointsIntoApp).filter_map(|c| if let Item::Key(k) = &c.item { Some(k.key()) } else { None }).collect();
         let with = |fits: fn(&Claim) -> bool| all.iter().filter(|c| fits(c)).map(|c| &c.item).collect::<HashSet<&Item>>();
         let arrived = with(|c| c.evidence == Evidence::SeenArriving);
         let context = |item: &Item| Context {
@@ -387,7 +391,7 @@ impl Pc {
             let came = arrived.contains(item);
             // Some uninstallers put a file type back that this PC never had.
             let is_own = |name: &str| name.is_empty() || types.contains(&name.to_lowercase()) || (came && !is_file_type(name));
-            let only_own_types = Places::is_part_of_extension(item) && holds_only(item, &is_own, &app.folders, came);
+            let only_own_types = Places::is_part_of_extension(item) && holds_only(item, &is_own, &app.folders, &own_keys, came);
             let is_link = item.path().is_some() && registered.is_some_and(|r| r.what == corners::LINK);
             // Places that must stay are refused before looking inside them.
             let present = Facts { presence: Presence::Present, only_own_types, is_link, ..Default::default() };
@@ -398,13 +402,14 @@ impl Pc {
             let (mut facts, size) = if refused { (cheap(item, &context(item)), Size::default()) } else { look(item, kind, &context(item)) };
             facts.only_own_types = only_own_types;
             facts.leads_nowhere = is_dead_choice(item)
+                || (only_own_types && names_no_type(item))
                 || (arrived.contains(item) && starts_nothing(item))
-                || (arrived.contains(item) && (corners::is_of_gone_package(item) || self.is_of_a_gone_shortcut(item)))
+                || (arrived.contains(item) && (corners::is_of_gone_package(item, &packages) || self.is_of_a_gone_shortcut(item)))
                 || registered.is_some_and(|r| self.is_empty_service(r))
                 || registered.is_some_and(|r| r.kind == Kind::Trace && crate::look::file_presence(&r.target).0 == Presence::Missing);
             facts.also_fits = chain::also_fits(kin, item);
-            // Tasks and PATH entries are present only if Windows listed them just now.
-            if matches!(item, Item::Task(_) | Item::PathPart(..)) && registered.is_none() {
+            // Tasks, packages and PATH entries are present only if Windows listed them just now.
+            if matches!(item, Item::Task(_) | Item::PathPart(..) | Item::Package(_)) && registered.is_none() {
                 facts.presence = Presence::Missing;
             }
             if facts.presence == Presence::Missing || item.path().is_some_and(|p| self.going_away.contains(p)) {
@@ -531,6 +536,13 @@ fn is_dead_choice(item: &Item) -> bool {
     choice.and_then(|k| k.text("UserChoice", "ProgId")).is_some_and(|name| !is_file_type(&name))
 }
 
+/// True when this makes files of a type that is not on this PC any more.
+fn names_no_type(item: &Item) -> bool {
+    let Item::Value(path, name) = item else { return false };
+    let text = crate::Key::open(path).ok().and_then(|k| k.text("", name));
+    text.is_some_and(|t| !t.trim().is_empty() && !is_file_type(&t))
+}
+
 /// True for the name of a file or link type under which no program, icon or
 /// anything else is left, only what the type is called.
 fn starts_nothing(item: &Item) -> bool {
@@ -545,7 +557,7 @@ fn starts_nothing(item: &Item) -> bool {
 /// True when nothing in this extension's key is for anybody else. Anything we
 /// do not know, such as a kind of content that Windows noted, means no. Unless
 /// the key `came` with the app, because then such notes did too.
-fn holds_only(item: &Item, is_own: &dyn Fn(&str) -> bool, own: &[WinPath], came: bool) -> bool {
+fn holds_only(item: &Item, is_own: &dyn Fn(&str) -> bool, own: &[WinPath], own_keys: &HashSet<&str>, came: bool) -> bool {
     let path = match item {
         Item::Key(path) => path,
         // Some uninstallers write an empty text instead of deleting their entry.
@@ -556,7 +568,7 @@ fn holds_only(item: &Item, is_own: &dyn Fn(&str) -> bool, own: &[WinPath], came:
     if path.name().eq_ignore_ascii_case("OpenWithProgids") {
         return key.names().is_empty() && key.values().iter().all(|(name, _)| is_own(name));
     }
-    let is_note = |name: &str| came && ["Content Type", "PerceivedType"].iter().any(|n| name.eq_ignore_ascii_case(n));
+    let is_note = |name: &str| came && ["Content Type", "PerceivedType", "Treatment"].iter().any(|n| name.eq_ignore_ascii_case(n));
     let default_is_own = key.values().iter().all(|(name, data)| is_note(name) || (name.is_empty() && data.text().is_some_and(is_own)));
     let (below, true) = key.names_checked() else { return false };
     default_is_own && below.iter().all(|name| {
@@ -564,6 +576,11 @@ fn holds_only(item: &Item, is_own: &dyn Fn(&str) -> bool, own: &[WinPath], came:
         let values = sub.values();
         if came && ["DefaultIcon", "shell"].iter().any(|n| name.eq_ignore_ascii_case(n)) {
             return leads_only_into(&sub, name, own, 3);
+        }
+        // Previews and pictures of such files, made by a component of this app.
+        if came && name.eq_ignore_ascii_case("ShellEx") {
+            let is_ours = |id: &String| path.join(&format!(r"{name}\{id}")).is_some_and(|k| own_keys.contains(k.key()));
+            return values.is_empty() && matches!(sub.names_checked(), (ids, true) if ids.iter().all(is_ours));
         }
         let is_list = name.eq_ignore_ascii_case("OpenWithProgids") && values.iter().all(|(name, _)| is_own(name));
         // The template behind "New" in the right-click menu belongs to the file type.
@@ -662,6 +679,7 @@ fn describe(item: &Item, kind: Kind) -> &'static str {
         (Item::Service(_), _) => "Service",
         (Item::Task(_), _) => "Scheduled task",
         (Item::PathPart(..), _) => "PATH entry",
+        (Item::Package(_), _) => "Helper package",
     }
 }
 

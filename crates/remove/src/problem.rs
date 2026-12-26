@@ -19,6 +19,8 @@ pub enum Problem {
     NeedsRestart,
     /// It would need a password that only its owner knows.
     NeedsPassword,
+    /// Only installing its app again brings it back.
+    GoneForGood,
     /// The journal could not be written, so nothing was touched.
     NoJournal,
     /// Any other answer of Windows, by its number.
@@ -53,6 +55,7 @@ impl Problem {
             Problem::NeedsAdmin => "Only an administrator may change it.".into(),
             Problem::NeedsRestart => "Windows must restart first.".into(),
             Problem::NeedsPassword => "It needs a password that we do not have.".into(),
+            Problem::GoneForGood => "Only installing its app again brings it back.".into(),
             Problem::NoJournal => "It could not be written down first, so it stayed.".into(),
             Problem::Windows(code) => format!("Windows says no, with number {code}."),
         }

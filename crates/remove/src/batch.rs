@@ -260,10 +260,10 @@ fn clear(home: &Home, scope: Scope, id: u64, steps: &[(usize, Step)]) -> Result<
 }
 
 /// Brings everything back. Gives what could not come back, and why. Those things
-/// are still kept, so it can be tried again.
+/// are still kept, so it can be tried again, except what is gone for good.
 pub fn undo(home: &Home, folders: &Folders, id: u64) -> Result<Vec<(Item, Problem)>, Problem> {
     let mut problems = Vec::new();
-    let mut changed = Vec::new();
+    let (mut changed, mut lost) = (Vec::new(), Vec::new());
     for (scope, content) in parts(home, id)?.into_iter().rev() {
         let mut journal = Journal::open(&home.batch(scope, id))?;
         let before = problems.len();
@@ -271,6 +271,11 @@ pub fn undo(home: &Home, folders: &Folders, id: u64) -> Result<Vec<(Item, Proble
             let result = if home.is_sound(scope, id, step, folders) { step.undo() } else { Err(Problem::NotAgreed) };
             match result {
                 Ok(()) => journal.undone(*number),
+                // Trying again would not help, so the rest need not wait for it.
+                Err(Problem::GoneForGood) => {
+                    lost.push((step.item(), Problem::GoneForGood));
+                    journal.undone(*number);
+                }
                 Err(problem) => problems.push((step.item(), problem)),
             }
             changed.push(step.item());
@@ -282,6 +287,7 @@ pub fn undo(home: &Home, folders: &Folders, id: u64) -> Result<Vec<(Item, Proble
         }
     }
     tell_windows(&changed);
+    problems.extend(lost);
     Ok(problems)
 }
 

@@ -3,7 +3,7 @@ use crate::problem::Problem;
 use crate::registry::{self, Tree, Value};
 use crate::services::{self, Service};
 use crate::tasks::{self, Task};
-use crate::files;
+use crate::{files, packages};
 use rules::{Hive, Item, RegPath, WinPath};
 use serde::{Deserialize, Serialize};
 use win::Folders;
@@ -18,6 +18,8 @@ pub enum Step {
     PathParts { key: RegPath, parts: Vec<(usize, String)>, saved: Value },
     Service { name: String, config: Service, saved: Tree },
     Task { path: String, saved: Task },
+    /// Windows gives no copy of a package, so this is the one thing that cannot return.
+    Package { name: String },
 }
 
 fn service_key(name: &str) -> Result<RegPath, Problem> {
@@ -57,6 +59,7 @@ impl Step {
                 Step::Service { name: name.clone(), config: services::read(name)?, saved }
             }
             Item::Task(path) => Step::Task { path: path.clone(), saved: tasks::read(path)? },
+            Item::Package(name) => Step::Package { name: name.clone() },
         })
     }
 
@@ -70,6 +73,7 @@ impl Step {
             Step::PathParts { key, saved, .. } => Item::Value(key.clone(), saved.name.clone()),
             Step::Service { name, .. } => Item::Service(name.clone()),
             Step::Task { path, .. } => Item::Task(path.clone()),
+            Step::Package { name } => Item::Package(name.clone()),
         }
     }
 
@@ -89,6 +93,7 @@ impl Step {
             }
             Step::Service { name, .. } => services::delete(name),
             Step::Task { path, .. } => tasks::delete(path),
+            Step::Package { name } => packages::delete(name),
         }
     }
 
@@ -118,6 +123,7 @@ impl Step {
                 registry::restore_tree(&service_key(name)?, saved)
             }
             Step::Task { path, saved } => tasks::create(path, saved),
+            Step::Package { .. } => Err(Problem::GoneForGood),
         }
     }
 }

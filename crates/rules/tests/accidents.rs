@@ -483,6 +483,37 @@ fn what_arrived_with_the_app_is_shown_but_never_ticked_for_that_alone() {
     assert_eq!(decide(&foo, &odd(), &[SeenArriving, StatedByApp], &there(Kind::Settings), &world).rating, Rating::Keep);
 }
 
+/// Found in the test lab: another browser once wrote its name into `.pdf` too.
+#[test]
+fn a_dead_file_type_goes_although_others_know_the_extension() {
+    let foo = app("Foo", "", &[r"C:\Program Files\Foo"]);
+    let end = || RegPath::new(Hive::Machine, r"SOFTWARE\Classes\.pdf").unwrap();
+    let default = Item::Value(end(), String::new());
+    let dead = || Facts { only_own_types: true, leads_nowhere: true, ..there(Kind::Registration) };
+    let browser = |evidence| [(app("Browser", "", &[r"C:\Browser"]), vec![Claim::new(Item::Key(end()), evidence)])];
+    assert!(decide(&foo, &default, &[PointsIntoApp], &dead(), &browser(NsisRecord)).ticked);
+    let alive = Facts { leads_nowhere: false, ..dead() };
+    assert!(!decide(&foo, &default, &[PointsIntoApp], &alive, &browser(NsisRecord)).ticked, "another app may have been set here before");
+    assert_eq!(decide(&foo, &default, &[PointsIntoApp], &there(Kind::Registration), &browser(NsisRecord)).rating, Rating::Keep, "it names another app's type");
+    assert_eq!(decide(&foo, &default, &[PointsIntoApp], &dead(), &browser(PointsIntoApp)).rating, Rating::Keep, "the browser is in it now");
+    let line = Item::Value(RegPath::new(Hive::Machine, r"SOFTWARE\Classes\.pdf\OpenWithProgids").unwrap(), "Shared.pdf".into());
+    let both = [(app("Browser", "", &[r"C:\Browser"]), vec![Claim::new(line.clone(), NsisRecord)])];
+    assert_eq!(decide(&foo, &line, &[PointsIntoApp], &there(Kind::Registration), &both).rating, Rating::Keep, "both use this type");
+}
+
+#[test]
+fn helper_packages_go_with_their_app_only() {
+    let foo = app("Foo", "", &[r"C:\Program Files\Foo"]);
+    let package = |name: &str| Item::Package(name.into());
+    let ours = || package("Foo.Menu_1.0.0.0_neutral__2247w0b46hfww");
+    assert!(decide(&foo, &ours(), &[PointsIntoApp], &there(Kind::Registration), &[]).ticked);
+    assert!(!decide(&foo, &ours(), &[SameName], &there(Kind::Registration), &[]).ticked, "a name is not enough");
+    let other = [(app("Bar", "", &[r"C:\Program Files\Foo\Bar"]), vec![Claim::new(ours(), PointsIntoApp)])];
+    assert_eq!(decide(&foo, &ours(), &[PointsIntoApp], &there(Kind::Registration), &other).rating, Rating::Keep);
+    let windows = package("Windows.Thing_1.0.0.0_neutral__cw5n1h2txyewy");
+    assert_eq!(decide(&foo, &windows, &[PointsIntoApp], &there(Kind::Registration), &[]).rating, Rating::Keep);
+}
+
 /// Nobody can miss what was not there before and is of no use any more.
 #[test]
 fn what_arrived_and_serves_nobody_is_ticked() {
@@ -511,6 +542,7 @@ fn what_arrived_and_serves_nobody_is_ticked() {
         assert!(!ticked(key(entry), &[SeenArriving], there(Kind::Settings)), "{entry} holds something");
         assert!(!ticked(key(entry), &[SimilarName], empty()), "{entry} was there before");
     }
+    assert!(ticked(key(r"HKLM\SOFTWARE\Classes\AppID\{1f78dcd5-b6e1-4d29-a5ac-4e9c1e6c1a11}"), &[SeenArriving], empty()));
     // These hold everybody's entries.
     for list in [r"HKCU\Software\Classes\CLSID", r"HKCU\Software\Classes\Applications", r"HKCU\Software\Clients\Mail", r"HKLM\SOFTWARE\Classes\http"] {
         assert!(!ticked(key(list), &[SeenArriving], empty()), "{list}");

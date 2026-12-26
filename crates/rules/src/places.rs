@@ -236,6 +236,8 @@ impl Places {
             Item::Folder(p) | Item::File(p) => !Self::is_in(&self.profile, p),
             Item::Key(k) | Item::Value(k, _) | Item::PathPart(k, _) => k.hive() == crate::Hive::Machine,
             Item::Service(_) | Item::Task(_) => true,
+            // Each user has a list of their own.
+            Item::Package(_) => false,
         }
     }
 
@@ -255,6 +257,8 @@ impl Places {
                 let windows = name.to_ascii_uppercase().starts_with(r"\MICROSOFT\WINDOWS\");
                 (name.trim().is_empty() || windows).then_some(Veto::PartOfWindows)
             }
+            // Windows signs its own parts with this.
+            Item::Package(name) => (!name.contains('_') || name.to_ascii_lowercase().ends_with("_cw5n1h2txyewy")).then_some(Veto::PartOfWindows),
         }
     }
 
@@ -385,6 +389,12 @@ impl Places {
         }
     }
 
+    /// True for `.foo` itself and for everything in it.
+    pub fn is_in_extension(item: &Item) -> bool {
+        let names = item.reg().map(RegPath::plain_names).unwrap_or_default();
+        matches!(names.as_slice(), ["SOFTWARE", "CLASSES", end, ..] if end.starts_with('.') && end.len() > 1)
+    }
+
     /// True for a place in a file extension that only one app can have, such as its
     /// usual file type or its preview. Whoever takes it pushes another one out.
     pub fn is_slot(item: &Item) -> bool {
@@ -410,6 +420,8 @@ impl Places {
             ["SOFTWARE", "CLASSES", name] if key.hive() == crate::Hive::User && listed(SHARED_CLASSES, name) => !listed(CLASS_LISTS, name),
             // `.foo\OpenWithList` and the like. Windows only cares about what is in them.
             ["SOFTWARE", "CLASSES", end, _] if end.starts_with('.') => true,
+            // A component of which only the number is left.
+            ["SOFTWARE", "CLASSES", "APPID" | "CLSID" | "INTERFACE" | "TYPELIB", number] => number.starts_with('{'),
             ["SOFTWARE", "CLASSES" | "CLIENTS", name] => !is_kind(name),
             ["SOFTWARE", "CLIENTS", _, _] | ["SOFTWARE", "CLASSES", "MIME", "DATABASE", "CONTENT TYPE", _] => true,
             ["SOFTWARE", "MICROSOFT", "WINDOWS", "SHELL", "ASSOCIATIONS", "URLASSOCIATIONS", _] => true,

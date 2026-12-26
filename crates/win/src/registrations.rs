@@ -620,6 +620,7 @@ pub fn read(folders: &Folders) -> (Found, Vec<(String, WinPath)>) {
         Box::new(|| r.tray_icons()),
         Box::new(|| r.start_counts()),
         Box::new(|| crate::corners::read(folders)),
+        Box::new(|| crate::apps::helper_packages(folders)),
         Box::new(|| r.keys(Hive::Machine, r"SYSTEM\CurrentControlSet\Services\EventLog\Application", &[("", "EventMessageFile")], "Event log source")),
         Box::new(|| r.value_names(Hive::User, NAME_CACHE, Kind::Trace, "Name cache")),
         Box::new(|| r.value_names(Hive::User, JUMP_LISTS, Kind::Trace, "Start history")),

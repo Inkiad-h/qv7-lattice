@@ -17,22 +17,24 @@ pub const BROWSERS: [&str; 6] = [r"Google\Chrome", "Chromium", r"Microsoft\Edge"
 pub const PACKAGE_DATA: &str = r"SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage";
 pub const PACKAGE_COMPONENTS: &str = r"SOFTWARE\Classes\PackagedCom\ClassIndex";
 
-/// True for an entry in one of them when the package is not installed any more.
-pub fn is_of_gone_package(item: &Item) -> bool {
+/// True for an entry in one of them when the package is not installed any more,
+/// or is one of those that are `going`.
+pub fn is_of_gone_package(item: &Item, going: &[&str]) -> bool {
     let Item::Key(key) = item else { return false };
     let is_in = |list: &str| key.parent().is_some_and(|p| p.as_str().eq_ignore_ascii_case(list));
     if is_in(PACKAGE_DATA) {
         let (hive, list) = crate::STORE_KEY;
         let installed = Key::open_at(hive, list).map(|k| k.names_checked());
         // `Name_1.0.0.0_x64__abc` is one version of `Name_abc`.
-        let family = |full: &String| full.split_once('_').zip(full.rsplit_once('_')).map(|((name, _), (_, maker))| format!("{name}_{maker}"));
-        return installed.is_ok_and(|(names, all)| all && !names.is_empty() && !names.iter().filter_map(family).any(|f| f.eq_ignore_ascii_case(key.name())));
+        let family = |full: &str| full.split_once('_').zip(full.rsplit_once('_')).map(|((name, _), (_, maker))| format!("{name}_{maker}"));
+        let stays = |full: &&String| !going.iter().any(|g| g.eq_ignore_ascii_case(full));
+        return installed.is_ok_and(|(names, all)| all && !names.is_empty() && !names.iter().filter(stays).filter_map(|n| family(n)).any(|f| f.eq_ignore_ascii_case(key.name())));
     }
     if is_in(PACKAGE_COMPONENTS) {
         let packages = Key::open(key).map(|k| k.names_checked());
         let is_gone = |name: &String| {
             let path = format!(r"SOFTWARE\Classes\PackagedCom\Package\{name}");
-            matches!(Key::open_at(key.hive(), &path), Err(crate::Problem::Missing))
+            going.iter().any(|g| g.eq_ignore_ascii_case(name)) || matches!(Key::open_at(key.hive(), &path), Err(crate::Problem::Missing))
         };
         return packages.is_ok_and(|(names, all)| all && !names.is_empty() && names.iter().all(is_gone));
     }

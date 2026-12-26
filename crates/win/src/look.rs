@@ -273,8 +273,8 @@ pub fn look(item: &Item, kind: Option<Kind>, c: &Context) -> (Facts, Size) {
             let path = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
             facts.presence = from_key(Key::open_at(rules::Hive::Machine, &path)).0;
         }
-        // Both were read from Windows moments ago.
-        Item::Task(_) | Item::PathPart(..) => facts.presence = Presence::Present,
+        // These were read from Windows moments ago.
+        Item::Task(_) | Item::PathPart(..) | Item::Package(_) => facts.presence = Presence::Present,
     }
     (facts, size)
 }

@@ -7,6 +7,7 @@ mod batch;
 mod close;
 pub mod files;
 mod journal;
+mod packages;
 mod problem;
 pub mod registry;
 mod rights;
@@ -45,7 +46,7 @@ fn is_there(item: &Item, pc: &Pc) -> bool {
         Item::Value(key, name) => !matches!(registry::read_value(key, name), Err(Problem::Gone)),
         Item::Service(name) => !matches!(services::read(name), Err(Problem::Gone)),
         Item::Task(path) => !matches!(tasks::read(path), Err(Problem::Gone)),
-        Item::PathPart(..) => pc.registrations.iter().any(|r| r.item == *item),
+        Item::PathPart(..) | Item::Package(_) => pc.registrations.iter().any(|r| r.item == *item),
     }
 }
 
@@ -70,7 +71,7 @@ fn agree<'a>(pc: &Pc, now: &'a [Found], item: &Item, options: Options) -> Result
 fn turn(item: &Item) -> u8 {
     match item {
         Item::Task(_) => 0,
-        Item::Service(_) => 1,
+        Item::Service(_) | Item::Package(_) => 1,
         Item::Value(key, _) if win::is_history_list(key) => 6,
         Item::Value(..) | Item::PathPart(..) => 2,
         Item::Key(_) => 3,
@@ -101,7 +102,9 @@ pub fn remove(home: &Home, pc: &Pc, known: &Known, wanted: &[Item], options: Opt
             close::close(&is_ours);
             must_close = false;
         }
-        let problems = batch.take(item, keeps);
+        let mut problems = batch.take(item, keeps);
+        // Windows took it away with something that went before.
+        problems.retain(|(what, problem)| what != *item || *problem != Problem::Gone);
         if problems.is_empty() {
             outcome.gone.push((*item).clone());
         }

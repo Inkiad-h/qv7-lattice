@@ -56,6 +56,7 @@ fn place_of(item: &Item) -> String {
         Item::Value(k, _) | Item::PathPart(k, _) => Some(k.key().to_string()),
         Item::Service(_) => Some(SERVICES.into()),
         Item::Task(_) => Some(TASKS.into()),
+        Item::Package(_) => Some(crate::STORE_KEY.1.into()),
     }
     .unwrap_or_default()
 }
@@ -70,7 +71,7 @@ fn number_of(item: &Item) -> u64 {
         Item::Key(k) => number(k.key()),
         Item::Value(k, name) => number(&format!("{}|{}", k.key(), name.to_uppercase())),
         Item::PathPart(k, p) => number(&format!("{}|{}", k.key(), p.key())),
-        Item::Service(name) | Item::Task(name) => number(&format!("{}|{}", place_of(item), name.to_uppercase())),
+        Item::Service(name) | Item::Task(name) | Item::Package(name) => number(&format!("{}|{}", place_of(item), name.to_uppercase())),
     }
 }
 
@@ -382,6 +383,7 @@ pub(crate) fn own_name(item: &Item) -> &str {
         Item::Key(k) => k.name(),
         Item::Value(_, name) => name,
         Item::Service(name) => name,
+        Item::Package(name) => name.split('_').next().unwrap_or_default(),
         Item::Task(name) => name.rsplit('\\').next().unwrap_or_default(),
     }
 }

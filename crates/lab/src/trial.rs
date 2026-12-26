@@ -72,6 +72,8 @@ fn state(items: &[Item]) -> BTreeMap<String, String> {
             Item::PathPart(key, _) => format!("{:?}", registry::read_value(key, "Path")),
             Item::Service(name) => format!("{:?}", services::read(name)),
             Item::Task(path) => format!("{:?}", tasks::read(path)),
+            // It cannot come back, and we say so.
+            Item::Package(_) => continue,
         };
         out.insert(item.to_string(), text);
     }
@@ -90,6 +92,13 @@ fn is_history(item: &Item) -> bool {
     matches!(item, Item::Value(key, _) if win::is_history_list(key))
 }
 
+/// What Windows keeps about a package goes with it, and comes back only with it.
+fn is_of_package(what: &str, packages: &[(&str, &str)]) -> bool {
+    let what = what.to_lowercase();
+    let is_in = |(name, hash): &(&str, &str)| what.contains(&name.to_lowercase()) && what.contains(&hash.to_lowercase());
+    packages.iter().any(is_in) || (!packages.is_empty() && what.contains(r"\packagedcom\"))
+}
+
 fn is_missing(item: &Item, now: &[Item]) -> bool {
     now.binary_search(item).is_err() && !snapshot::is_known_noise(item)
 }
@@ -103,6 +112,10 @@ pub fn run(folders: &Folders, remains: &[Remains], facts: &[Judged], before: &[I
     let items: Vec<Item> = chosen.iter().map(|f| f.item.clone()).collect();
     trial.chosen = items.len();
     let old = state(&items);
+    let packages: Vec<(&str, &str)> = items.iter().filter_map(|i| match i {
+        Item::Package(full) => Some((full.split_once('_')?.0, full.rsplit_once('_')?.1)),
+        _ => None,
+    }).collect();
 
     let mut numbers = Vec::new();
     for one in remains {
@@ -123,7 +136,7 @@ pub fn run(folders: &Folders, remains: &[Remains], facts: &[Judged], before: &[I
         let keeps_something = |item: &Item| one.found.iter().any(|f| f.item == *item && !f.except.is_empty());
         let there = outcome.gone.iter().filter(|i| exists(i, &after) && !keeps_something(i) && !is_history(i));
         trial.still_there.extend(there.map(Item::to_string));
-        let lost = before.iter().filter(|i| is_missing(i, &after) && !chosen.iter().any(|f| f.takes(i)));
+        let lost = before.iter().filter(|i| is_missing(i, &after) && !chosen.iter().any(|f| f.takes(i)) && !is_of_package(&i.to_string(), &packages));
         trial.lost.extend(lost.map(Item::to_string));
     }
     println!("removed {} of {} things in {:.1} s", trial.gone, trial.chosen, trial.seconds);
@@ -132,7 +145,7 @@ pub fn run(folders: &Folders, remains: &[Remains], facts: &[Judged], before: &[I
     for number in numbers.into_iter().rev() {
         match remove::undo(&home, folders, number) {
             Ok(problems) => {
-                let problems = problems.iter().filter(|(item, _)| !is_history(item));
+                let problems = problems.iter().filter(|(item, _)| !is_history(item) && !matches!(item, Item::Package(_)));
                 trial.not_restored.extend(problems.map(|(item, problem)| format!("{item}: {}", problem.sentence())));
             }
             Err(problem) => trial.not_restored.push(format!("number {number}: {}", problem.sentence())),
@@ -140,12 +153,12 @@ pub fn run(folders: &Folders, remains: &[Remains], facts: &[Judged], before: &[I
     }
     trial.undo_seconds = start.elapsed().as_secs_f64();
     let after = snapshot::take(folders);
-    trial.not_restored.extend(before.iter().filter(|i| is_missing(i, &after)).map(|i| format!("{i} is missing")));
+    trial.not_restored.extend(before.iter().filter(|i| is_missing(i, &after) && !is_of_package(&i.to_string(), &packages)).map(|i| format!("{i} is missing")));
     let new = state(&items);
     let histories: Vec<String> = items.iter().filter(|i| is_history(i)).map(Item::to_string).collect();
     for (what, was) in &old {
         let is = new.get(what);
-        if is != Some(was) && !histories.contains(what) {
+        if is != Some(was) && !histories.contains(what) && !is_of_package(what, &packages) {
             // From where they differ, which can be far behind the start.
             let same = is.map_or(0, |is| was.chars().zip(is.chars()).take_while(|(a, b)| a == b).count()).saturating_sub(80);
             let short = |text: &str| text.chars().skip(same).take(400).collect::<String>();

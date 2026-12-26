@@ -1,8 +1,10 @@
 //! Finds everything that is installed.
 use crate::folders::{Folders, full_path};
 use crate::reg::{Key, Problem};
-use rules::{App, Hive, RegPath, WinPath};
+use crate::registrations::Registration;
+use rules::{App, Hive, Item, Kind, RegPath, WinPath};
 use serde::{Deserialize, Serialize};
+use windows::core::HSTRING;
 
 pub const UNINSTALL_KEYS: [(Hive, &str); 3] = [
     (Hive::Machine, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
@@ -136,6 +138,29 @@ fn is_helper_package(place: &WinPath) -> bool {
         Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
     };
     String::from_utf8_lossy(&text).split("AllowExternalContent>").nth(1).is_some_and(|t| t.trim_start().starts_with("true"))
+}
+
+/// The helper packages of this user, and the folder with the programs of each.
+pub fn helper_packages(folders: &Folders) -> Vec<Registration> {
+    let (hive, path) = STORE_KEY;
+    let Ok(root) = Key::open_at(hive, path) else { return vec![] };
+    let of = |full: &String| {
+        let place = root.text(full, "PackageRootFolder").and_then(|t| full_path(&t))?;
+        if folders.places.windows.iter().any(|w| place.is_inside(w)) || !is_helper_package(&place) {
+            return None;
+        }
+        let target = programs_of_package(full).unwrap_or(place);
+        Some(Registration { item: Item::Package(full.clone()), target, kind: Kind::Registration, what: "Helper package" })
+    };
+    root.names().iter().filter_map(of).collect()
+}
+
+/// Where the programs of a helper package are. Windows 10 knows this since 2020.
+fn programs_of_package(full: &str) -> Option<WinPath> {
+    let manager = windows::Management::Deployment::PackageManager::new().ok()?;
+    // No name means the user who runs this.
+    let package = manager.FindPackageByUserSecurityIdPackageFullName(&HSTRING::new(), &HSTRING::from(full)).ok()?;
+    full_path(&package.EffectiveExternalPath().ok()?.to_string())
 }
 
 /// `Name_1.0_x64__hash` becomes `Name_hash`.
