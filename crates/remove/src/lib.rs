@@ -15,7 +15,7 @@ pub mod services;
 mod step;
 pub mod tasks;
 
-pub use batch::{Batch, Home, Removal, Scope, forget, removals, undo};
+pub use batch::{Batch, Home, Removal, Scope, forget, forget_in, free_id, removals, undo, undo_in};
 pub use problem::Problem;
 pub use rights::use_admin_rights;
 
@@ -28,6 +28,8 @@ pub struct Options {
     /// Also close the app's programs that still run. Without this, whatever a
     /// running program uses stays.
     pub close_programs: bool,
+    /// The number of this removal, when another program does a part of it.
+    pub id: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +85,14 @@ fn turn(item: &Item) -> u8 {
 /// Removes these items of an uninstalled app. `pc` must be read just before, and
 /// `known` is what was known about the app while it was installed.
 pub fn remove(home: &Home, pc: &Pc, known: &Known, wanted: &[Item], options: Options) -> Outcome {
+    remove_step_by_step(home, pc, known, wanted, options, &mut |_| true)
+}
+
+/// Says after each item how many were dealt with. Stops when the answer is no.
+/// What was not reached then is in neither list of the outcome.
+pub fn remove_step_by_step(
+    home: &Home, pc: &Pc, known: &Known, wanted: &[Item], options: Options, go_on: &mut dyn FnMut(usize) -> bool,
+) -> Outcome {
     let mut outcome = Outcome::default();
     let now = pc.check(known, &|| false);
     let mut agreed: Vec<(&Item, &[WinPath])> = Vec::new();
@@ -95,9 +105,13 @@ pub fn remove(home: &Home, pc: &Pc, known: &Known, wanted: &[Item], options: Opt
     // What is further inside goes first, so that it is still where it was.
     agreed.sort_by_key(|(item, _)| (turn(item), Reverse(item.to_string().matches('\\').count())));
     let is_ours = |file: &WinPath| agreed.iter().any(|(item, _)| item.path().is_some_and(|p| file.is_same_or_inside(p)));
-    let mut batch = Batch::start(home, &pc.folders, &known.installed.app.name);
+    let mut batch = Batch::start(home, &pc.folders, &known.installed.app.name, options.id);
     let mut must_close = options.close_programs;
-    for (item, keeps) in &agreed {
+    let refused = outcome.stayed.len();
+    for (i, (item, keeps)) in agreed.iter().enumerate() {
+        if !go_on(refused + i) {
+            break;
+        }
         if must_close && turn(item) > 1 {
             close::close(&is_ours);
             must_close = false;

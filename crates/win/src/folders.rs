@@ -182,6 +182,17 @@ impl Folders {
     }
 }
 
+impl Folders {
+    /// Splits a command line into the program that Windows starts and what it is
+    /// told. For `rundll32.exe foo.dll,Start` that is `rundll32.exe` itself.
+    pub fn split_command(&self, command: &str, is_32_bit: bool) -> Option<(WinPath, String)> {
+        let text = self.expand(command.trim(), is_32_bit)?;
+        let (program, rest) = first_file(&text)?;
+        let program = if program.eq_ignore_ascii_case("msiexec.exe") { format!(r"System32\{program}") } else { program };
+        Some((full_path(&with_root(&program))?, rest.trim().into()))
+    }
+}
+
 /// Programs of Windows that only run the file named after them.
 fn is_runner(name: &str) -> bool {
     const RUNNERS: &[&str] = &[
@@ -272,6 +283,18 @@ mod tests {
         for text in ["", "foo.exe", "%NoSuchVariable%\\foo.exe", r"\\server\x\foo.exe", "C:\\Foo\\readme", "\""] {
             assert_eq!(find(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_command_has_two_parts() {
+        let folders = Folders::find();
+        let split = |s: &str| folders.split_command(s, false).map(|(p, rest)| (p.to_string(), rest));
+        assert_eq!(split(r#""C:\Foo Bar\unins000.exe" /x "a b""#), Some((r"C:\Foo Bar\unins000.exe".into(), r#"/x "a b""#.into())));
+        assert_eq!(split(r"C:\Foo Bar\unins.exe _?=C:\Foo Bar"), Some((r"C:\Foo Bar\unins.exe".into(), r"_?=C:\Foo Bar".into())));
+        let (program, rest) = split("MsiExec.exe /X{1}").unwrap();
+        assert!(program.to_lowercase().ends_with(r"\system32\msiexec.exe") && rest == "/X{1}");
+        assert_eq!(split(r#"rundll32.exe "C:\Foo\a.dll",Go now"#).unwrap().1, r#""C:\Foo\a.dll",Go now"#);
+        assert_eq!(split("uninstall me"), None);
     }
 
     #[test]

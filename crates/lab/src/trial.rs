@@ -127,7 +127,7 @@ pub fn run(folders: &Folders, remains: &[Remains], facts: &[Judged], before: &[I
         let start = Instant::now();
         println!("checking again: {} things in {:?}", pc.check(&one.known, &|| false).len(), start.elapsed());
         let start = Instant::now();
-        let outcome = remove::remove(&home, &pc, &one.known, &wanted, Options { close_programs: true });
+        let outcome = remove::remove(&home, &pc, &one.known, &wanted, Options { close_programs: true, ..Default::default() });
         trial.seconds += start.elapsed().as_secs_f64();
         trial.gone += outcome.gone.len();
         trial.stayed.extend(outcome.stayed.iter().map(|(item, problem)| format!("{item}: {}", problem.sentence())));

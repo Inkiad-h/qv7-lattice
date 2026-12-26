@@ -60,7 +60,8 @@ impl Home {
         if drive(&batch) == drive(from) { batch.join("files") } else { self.other_drive(drive(from))?.join(&id.to_string()) }
     }
 
-    fn scope_of(&self, item: &Item, folders: &Folders) -> Scope {
+    /// Whom this belongs to. `Scope::Machine` can only be removed by an administrator.
+    pub fn scope_of(&self, item: &Item, folders: &Folders) -> Scope {
         let is_far = item.path().is_some_and(|p| drive(p) != drive(&self.user));
         if is_far || folders.places.is_machine_wide(item) { Scope::Machine } else { Scope::User }
     }
@@ -84,6 +85,13 @@ impl Home {
     }
 }
 
+/// A number that no removal has yet.
+pub fn free_id(home: &Home) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let is_free = |id: &u64| SCOPES.iter().all(|scope| !files::exists(&home.batch(*scope, *id)));
+    (now..now + 1000).find(is_free).unwrap_or(now)
+}
+
 /// One removal, while it happens.
 pub struct Batch<'a> {
     home: &'a Home,
@@ -96,10 +104,10 @@ pub struct Batch<'a> {
 }
 
 impl<'a> Batch<'a> {
-    pub fn start(home: &'a Home, folders: &'a Folders, app: &str) -> Batch<'a> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        let is_free = |id: &u64| SCOPES.iter().all(|scope| !files::exists(&home.batch(*scope, *id)));
-        let id = (now..now + 1000).find(is_free).unwrap_or(now);
+    /// Two programs can work on the same removal, one for each scope. They agree on
+    /// its number before.
+    pub fn start(home: &'a Home, folders: &'a Folders, app: &str, id: Option<u64>) -> Batch<'a> {
+        let id = id.unwrap_or_else(|| free_id(home));
         Batch { home, folders, app: app.into(), id, journals: [None, None], moved: 0, changed: vec![] }
     }
 
@@ -236,8 +244,8 @@ pub fn removals(home: &Home) -> Vec<Removal> {
 
 /// The parts of this removal that we can reach. The machine's part is an error
 /// when it is there and we are no administrator.
-fn parts(home: &Home, id: u64) -> Result<Vec<(Scope, journal::Content)>, Problem> {
-    let there = SCOPES.into_iter().filter(|scope| files::exists(&home.batch(*scope, id)));
+fn parts(home: &Home, id: u64, scopes: &[Scope]) -> Result<Vec<(Scope, journal::Content)>, Problem> {
+    let there = scopes.iter().copied().filter(|scope| files::exists(&home.batch(*scope, id)));
     let parts: Vec<_> = there.map(|scope| {
         if scope == Scope::Machine && !rights::use_admin_rights() {
             return Err(Problem::NeedsAdmin);
@@ -262,9 +270,14 @@ fn clear(home: &Home, scope: Scope, id: u64, steps: &[(usize, Step)]) -> Result<
 /// Brings everything back. Gives what could not come back, and why. Those things
 /// are still kept, so it can be tried again, except what is gone for good.
 pub fn undo(home: &Home, folders: &Folders, id: u64) -> Result<Vec<(Item, Problem)>, Problem> {
+    undo_in(home, folders, id, &SCOPES)
+}
+
+/// The same for only a part of it. It is `Problem::Gone` when there is no such part.
+pub fn undo_in(home: &Home, folders: &Folders, id: u64, scopes: &[Scope]) -> Result<Vec<(Item, Problem)>, Problem> {
     let mut problems = Vec::new();
     let (mut changed, mut lost) = (Vec::new(), Vec::new());
-    for (scope, content) in parts(home, id)?.into_iter().rev() {
+    for (scope, content) in parts(home, id, scopes)?.into_iter().rev() {
         let mut journal = Journal::open(&home.batch(scope, id))?;
         let before = problems.len();
         for (number, step) in content.open.iter().rev() {
@@ -293,7 +306,11 @@ pub fn undo(home: &Home, folders: &Folders, id: u64) -> Result<Vec<(Item, Proble
 
 /// Deletes a removal for good. Nothing of it can come back after this.
 pub fn forget(home: &Home, folders: &Folders, id: u64) -> Result<(), Problem> {
-    for (scope, content) in parts(home, id)? {
+    forget_in(home, folders, id, &SCOPES)
+}
+
+pub fn forget_in(home: &Home, folders: &Folders, id: u64, scopes: &[Scope]) -> Result<(), Problem> {
+    for (scope, content) in parts(home, id, scopes)? {
         if content.open.iter().any(|(_, step)| !home.is_sound(scope, id, step, folders)) {
             return Err(Problem::NotAgreed);
         }

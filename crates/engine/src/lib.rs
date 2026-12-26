@@ -1,11 +1,24 @@
 //! Everything the window does that is not drawing. Nothing in here knows what the
 //! window looks like, so all of it can be tested without one.
+pub mod admin;
 pub mod app;
+pub mod details;
+mod games;
+pub mod keep;
+pub mod list;
+mod losses;
+pub mod measure;
+mod packages;
+pub mod picture;
 pub mod review;
+pub mod run;
+mod used;
 pub mod when;
+mod winget;
 pub mod words;
 
 pub use app::{App, Origin};
+pub use list::{Again, List, Listed};
 pub use review::{Choice, Group, Line, Section, Sort};
 pub use when::Day;
 

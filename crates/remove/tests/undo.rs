@@ -56,7 +56,7 @@ impl Room {
     }
 
     fn batch(&self) -> Batch<'_> {
-        Batch::start(&self.home, &self.folders, "Zorblax")
+        Batch::start(&self.home, &self.folders, "Zorblax", None)
     }
 
     /// Takes one item. Gives the number to undo it with, and what stayed.
