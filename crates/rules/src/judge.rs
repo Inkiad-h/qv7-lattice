@@ -434,10 +434,6 @@ fn rate(app: &App, item: &Item, claims: &[Claim], facts: &Facts, world: &World) 
     if arrived && facts.leads_nowhere {
         return result(Rating::Safe, Some("What it is about is gone.".into()));
     }
-    // Nothing opens with a file type that does not exist.
-    if facts.only_own_types && facts.leads_nowhere && matches!(item, Item::Value(..)) && Places::is_slot(item) {
-        return result(Rating::Safe, Some("The file type that it names is gone.".into()));
-    }
     if !arrived && Places::is_slot(item) {
         return result(Rating::CheckFirst, Some("Another app may have been set here before this one.".into()));
     }

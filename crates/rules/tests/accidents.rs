@@ -485,15 +485,16 @@ fn what_arrived_with_the_app_is_shown_but_never_ticked_for_that_alone() {
 
 /// Found in the test lab: another browser once wrote its name into `.pdf` too.
 #[test]
-fn a_dead_file_type_goes_although_others_know_the_extension() {
+fn a_file_type_goes_although_others_know_the_extension_but_only_if_it_arrived() {
     let foo = app("Foo", "", &[r"C:\Program Files\Foo"]);
     let end = || RegPath::new(Hive::Machine, r"SOFTWARE\Classes\.pdf").unwrap();
     let default = Item::Value(end(), String::new());
     let dead = || Facts { only_own_types: true, leads_nowhere: true, ..there(Kind::Registration) };
     let browser = |evidence| [(app("Browser", "", &[r"C:\Browser"]), vec![Claim::new(Item::Key(end()), evidence)])];
-    assert!(decide(&foo, &default, &[PointsIntoApp], &dead(), &browser(NsisRecord)).ticked);
-    let alive = Facts { leads_nowhere: false, ..dead() };
-    assert!(!decide(&foo, &default, &[PointsIntoApp], &alive, &browser(NsisRecord)).ticked, "another app may have been set here before");
+    assert!(decide(&foo, &default, &[PointsIntoApp, SeenArriving], &dead(), &browser(NsisRecord)).ticked);
+    // An archiver had taken `.zip` from another program. Even when its type is gone,
+    // the entry is older than the app.
+    assert_eq!(decide(&foo, &default, &[PointsIntoApp], &dead(), &browser(NsisRecord)).rating, Rating::CheckFirst);
     assert_eq!(decide(&foo, &default, &[PointsIntoApp], &there(Kind::Registration), &browser(NsisRecord)).rating, Rating::Keep, "it names another app's type");
     assert_eq!(decide(&foo, &default, &[PointsIntoApp], &dead(), &browser(PointsIntoApp)).rating, Rating::Keep, "the browser is in it now");
     let line = Item::Value(RegPath::new(Hive::Machine, r"SOFTWARE\Classes\.pdf\OpenWithProgids").unwrap(), "Shared.pdf".into());

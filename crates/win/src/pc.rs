@@ -402,7 +402,6 @@ impl Pc {
             let (mut facts, size) = if refused { (cheap(item, &context(item)), Size::default()) } else { look(item, kind, &context(item)) };
             facts.only_own_types = only_own_types;
             facts.leads_nowhere = is_dead_choice(item)
-                || (only_own_types && names_no_type(item))
                 || (arrived.contains(item) && starts_nothing(item))
                 || (arrived.contains(item) && (corners::is_of_gone_package(item, &packages) || self.is_of_a_gone_shortcut(item)))
                 || registered.is_some_and(|r| self.is_empty_service(r))
@@ -534,13 +533,6 @@ fn is_dead_choice(item: &Item) -> bool {
     let is_all = |k: &crate::Key| matches!(k.names_checked(), (names, true) if names.iter().all(|n| n.starts_with("UserChoice")));
     let choice = crate::Key::open(path).ok().filter(|k| k.values().is_empty() && is_all(k));
     choice.and_then(|k| k.text("UserChoice", "ProgId")).is_some_and(|name| !is_file_type(&name))
-}
-
-/// True when this makes files of a type that is not on this PC any more.
-fn names_no_type(item: &Item) -> bool {
-    let Item::Value(path, name) = item else { return false };
-    let text = crate::Key::open(path).ok().and_then(|k| k.text("", name));
-    text.is_some_and(|t| !t.trim().is_empty() && !is_file_type(&t))
 }
 
 /// True for the name of a file or link type under which no program, icon or
