@@ -1,0 +1,74 @@
+# Chocolatey packages the lab tests, one machine for each.
+nothing                 # no app at all: shows what Windows changes by itself
+# Inno Setup
+audacity
+sharex
+gimp
+winmerge
+vscodium
+# NSIS
+notepadplusplus.install
+vlc.install
+obsidian
+qbittorrent
+# MSI
+putty.install
+keepassxc
+inkscape
+blender
+# more, installer found out by the lab
+telegram.install
+signal
+thunderbird
+krita
+sumatrapdf.install
+handbrake.install
+everything
+greenshot
+filezilla
+libreoffice-fresh
+irfanview
+# Added on 26 December 2026, after the rules were written
+paint.net
+foobar2000
+calibre
+slack
+discord
+openvpn
+virtualbox
+wireshark
+malwarebytes
+teamviewer
+zoom
+brave
+winscp.install
+steam
+mpc-hc-clsid2
+musicbee
+# Chosen on 26 December 2026 before OCD had seen any of them, to get an honest score
+obs-studio.install
+github-desktop
+nextcloud-client
+anydesk.install
+foxitreader
+bitwarden
+postman
+veracrypt
+peazip.install
+epicgameslauncher
+kodi
+pdfsam.install
+# A second set for an honest score, chosen on 26 December 2026 after learning from the first
+joplin
+zotero
+sublimetext4
+shotcut.install
+mumble
+ditto.install
+element-desktop
+# Our own five apps with bad manners (crates/nasty). We know exactly what they leave.
+nasty-guard             # protection software
+nasty-ferret            # adware
+nasty-inkwell           # a program from the 1990s
+nasty-thistle           # a modern app with data in ten places
+nasty-chameleon         # hides under other names

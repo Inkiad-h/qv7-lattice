@@ -1,0 +1,20 @@
+[package]
+name = "catcher"
+description = "Waits in the background, notices when an app is uninstalled anywhere in Windows, and has its leftovers checked."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ocd-catcher"
+path = "src/main.rs"
+
+[dependencies]
+rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+win.workspace = true
+
+[lints]
+workspace = true

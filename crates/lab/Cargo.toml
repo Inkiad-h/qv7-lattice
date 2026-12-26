@@ -1,0 +1,24 @@
+[package]
+name = "lab"
+description = "Installs and uninstalls real apps on a throw-away GitHub machine and measures what OCD finds. Refuses to run anywhere else."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ocd-lab"
+path = "src/main.rs"
+
+[dependencies]
+catcher.workspace = true
+nasty.workspace = true
+records.workspace = true
+remove.workspace = true
+rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+win.workspace = true
+
+[lints]
+workspace = true

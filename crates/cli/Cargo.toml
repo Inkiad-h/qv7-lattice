@@ -1,0 +1,20 @@
+[package]
+name = "cli"
+description = "Command line for the core. Looks at what apps left, removes it after asking, and brings it back."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ocd"
+path = "src/main.rs"
+
+[dependencies]
+catcher.workspace = true
+remove.workspace = true
+rules.workspace = true
+win.workspace = true
+
+[lints]
+workspace = true

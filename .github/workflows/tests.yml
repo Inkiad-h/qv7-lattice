@@ -1,0 +1,29 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/tests.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The catcher's test waits for real, so it gets a machine of its own.
+        part: ["-p catcher", "--workspace --exclude catcher"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: tests-${{ strategy.job-index }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - run: cargo test --locked --no-fail-fast ${{ matrix.part }} -- --show-output

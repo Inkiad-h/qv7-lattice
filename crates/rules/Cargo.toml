@@ -1,0 +1,16 @@
+[package]
+name = "rules"
+description = "Decides who owns an item and whether it may be removed. Makes no Windows calls."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

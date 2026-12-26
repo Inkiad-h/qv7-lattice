@@ -1,0 +1,286 @@
+//! What is kept about installed apps, because installers delete their own
+//! records when the app goes. All of it stays on this PC.
+//!
+//! These files belong to the user, so any program of theirs could change them.
+//! Whatever is read from here only suggests what to look at. The rules are
+//! applied again before anything is offered, and again before it is removed.
+use crate::decide::is_replaced_by;
+use rules::{Evidence, Item, Kind, Rating};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use win::{Before, Folders, Found, Installed, Known, Pc, Photo, Shot};
+
+const FORMAT: u32 = 1;
+const LONGEST_LOG: u64 = 64 << 10;
+/// What there was in the last quiet moment, and when an installer or uninstaller
+/// started.
+const CALM: &str = "calm.photo";
+const BEGIN: &str = "begin.photo";
+
+#[derive(Serialize, Deserialize)]
+struct Saved<T> {
+    format: u32,
+    content: T,
+}
+
+/// What uninstalled apps left behind, waiting for the user's decision.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Review {
+    /// Seconds since 1970.
+    pub made: u64,
+    pub apps: Vec<Remains>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Remains {
+    /// The app as it was before. Needed to apply the rules again.
+    pub known: Known,
+    pub found: Vec<Found>,
+}
+
+impl Review {
+    /// Only small notes that Windows itself made, such as "last started at".
+    /// Not worth interrupting anybody for.
+    pub fn is_minor(&self) -> bool {
+        self.apps.iter().flat_map(|a| &a.found).all(|f| f.kind == Kind::Trace)
+    }
+}
+
+pub struct Store {
+    folder: PathBuf,
+}
+
+/// A short file name for an app's id, which is the same in every version.
+fn short(id: &str) -> String {
+    let hash = id.to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{hash:016x}")
+}
+
+fn write<T: Serialize>(path: &Path, content: T) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&Saved { format: FORMAT, content })?;
+    if std::fs::read(path).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
+    write_bytes(path, &bytes)
+}
+
+fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    // Written beside it and then renamed, so that a power cut leaves the old file.
+    let new = path.with_extension("new");
+    let mut file = std::fs::File::create(&new)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(new, path)
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let saved: Saved<T> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (saved.format == FORMAT).then_some(saved.content)
+}
+
+impl Store {
+    pub fn at(folder: PathBuf) -> Store {
+        Store { folder }
+    }
+
+    pub fn usual_folder() -> Option<PathBuf> {
+        Some(Path::new(win::Folders::find().local?.as_str()).join(crate::NAME))
+    }
+
+    fn index_file(&self) -> PathBuf {
+        self.folder.join("index.json")
+    }
+
+    fn app_file(&self, id: &str) -> PathBuf {
+        self.folder.join("apps").join(short(id)).with_extension("json")
+    }
+
+    /// The apps there are records of, installed or not.
+    pub fn index(&self) -> Vec<Installed> {
+        read(&self.index_file()).unwrap_or_default()
+    }
+
+    pub fn known(&self, id: &str) -> Option<Known> {
+        read(&self.app_file(id)).filter(|k: &Known| k.installed.app.id == id)
+    }
+
+    fn photo(&self, name: &str) -> Option<Photo> {
+        Photo::from_bytes(&std::fs::read(self.folder.join(name)).ok()?)
+    }
+
+    /// Notes what there is, because an installer seems to start. Gives the number
+    /// of things.
+    pub fn begin(&self, folders: &Folders) -> io::Result<usize> {
+        let photo = Shot::take(folders).photo();
+        write_bytes(&self.folder.join(BEGIN), &photo.to_bytes())?;
+        Ok(photo.count())
+    }
+
+    /// Saves what is known about every installed app. Records of apps that are
+    /// gone stay until `forget`.
+    pub fn save(&self, pc: &Pc, replaced: &[String]) -> io::Result<()> {
+        if !pc.complete {
+            return Err(io::Error::other("the list of installed apps could not be read completely"));
+        }
+        let now = Shot::take(&pc.folders);
+        let before = Before { calm: self.photo(CALM), begin: self.photo(BEGIN) };
+        let mut has_new = false;
+        for app in pc.apps.iter().filter(|k| !k.installed.hidden) {
+            let mut app = app.clone();
+            let same = self.known(&app.installed.app.id);
+            let is_as_before = |old: &Known| {
+                let (old, new) = (&old.installed.app, &app.installed.app);
+                old.version == new.version && old.folders == new.folders
+            };
+            let is_new = !same.as_ref().is_some_and(is_as_before);
+            // A new version may have another id. It goes on where the old one stopped.
+            let of_old_version = || replaced.iter().filter_map(|id| self.known(id)).find(|old| is_replaced_by(&old.installed, &app.installed));
+            if let Some(old) = same.or_else(of_old_version) {
+                if old.installed == app.installed {
+                    (app.names, app.makers, app.engine) = (old.names, old.makers, old.engine);
+                    (app.programs, app.stated) = (old.programs, old.stated);
+                }
+                // An update may make the program folder anew.
+                app.since = old.since.into_iter().chain(app.since).min();
+                // What an app used while it ran is only seen now and then, and what
+                // arrived with it only once.
+                let is_there = |item: &Item| item.path().is_none_or(|p| Path::new(p.as_str()).exists());
+                for (evidence, most) in [(Evidence::UsedByRunningApp, 50), (Evidence::SeenArriving, 500)] {
+                    let seen = old.claims.iter().filter(|c| c.evidence == evidence && !app.claims.contains(c) && is_there(&c.item));
+                    let more: Vec<_> = seen.take(most).cloned().collect();
+                    app.claims.extend(more);
+                }
+            }
+            pc.complete(&mut app);
+            if is_new {
+                has_new = true;
+                let mut arrived = pc.arrived(&app, &now, &before);
+                arrived.retain(|c| !app.claims.contains(c));
+                if !arrived.is_empty() {
+                    self.log(&format!("{} things arrived with {}", arrived.len(), app.installed.app.name));
+                }
+                app.claims.extend(arrived);
+            }
+            write(&self.app_file(&app.installed.app.id), &app)?;
+        }
+        let mut index: Vec<Installed> = pc.listed.iter().filter(|i| !i.hidden).cloned().collect();
+        index.extend(self.index().into_iter().filter(|i| !pc.is_installed(&i.app.id) && !replaced.contains(&i.app.id)));
+        write(&self.index_file(), &index)?;
+        let now = now.photo();
+        // While something is still being installed, the older photos are needed.
+        if has_new || !before.begin.is_some_and(|b| b.is_fresh_at(now.taken)) {
+            write_bytes(&self.folder.join(CALM), &now.to_bytes())?;
+            let _ = std::fs::remove_file(self.folder.join(BEGIN));
+        }
+        self.delete_records(replaced.iter().filter(|id| !pc.is_installed(id)));
+        Ok(())
+    }
+
+    fn delete_records<'a>(&self, ids: impl Iterator<Item = &'a String>) {
+        // A record that stays by accident does no harm, because the index decides.
+        ids.for_each(|id| drop(std::fs::remove_file(self.app_file(id))));
+    }
+
+    fn forget(&self, ids: &[String]) -> io::Result<()> {
+        let mut index = self.index();
+        index.retain(|i| !ids.contains(&i.app.id));
+        write(&self.index_file(), &index)?;
+        self.delete_records(ids.iter());
+        Ok(())
+    }
+
+    /// Looks for what these uninstalled apps left. Gives the review's file, or
+    /// nothing when they left nothing.
+    pub fn check(&self, pc: &Pc, ids: &[String]) -> io::Result<Option<PathBuf>> {
+        if !pc.complete {
+            return Err(io::Error::other("the list of installed apps could not be read completely"));
+        }
+        let now = Shot::take(&pc.folders);
+        let before = Before { calm: self.photo(CALM), begin: self.photo(BEGIN) };
+        // It may have come back since we were asked.
+        let gone: Vec<String> = ids.iter().filter(|id| !pc.is_installed(id)).cloned().collect();
+        let mut apps: Vec<Remains> = Vec::new();
+        for mut known in gone.iter().filter_map(|id| self.known(id)) {
+            let last = pc.arrived_at_the_end(&known, &now, &before);
+            if !last.is_empty() {
+                self.log(&format!("{} things arrived while {} was being removed", last.len(), known.installed.app.name));
+            }
+            known.claims.extend(last);
+            let mut found = pc.check(&known, &|| false);
+            found.retain(|f| f.verdict.rating < Rating::Unknown);
+            found.retain(|f| !apps.iter().flat_map(|a| &a.found).any(|other| other.item == f.item));
+            if !found.is_empty() {
+                apps.push(Remains { known, found });
+            }
+        }
+        let mut file = None;
+        if !apps.is_empty() {
+            let made = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+            let path = self.folder.join("reviews").join(format!("{made}-{}.json", short(&gone.concat())));
+            write(&path, &Review { made, apps })?;
+            file = Some(path);
+        }
+        // Only now, so that a crash above means trying again.
+        self.forget(&gone)?;
+        Ok(file)
+    }
+
+    pub fn review(path: &Path) -> Option<Review> {
+        read(path)
+    }
+
+    /// Reviews the user has not decided on yet, oldest first.
+    pub fn reviews(&self) -> Vec<(PathBuf, Review)> {
+        let files = std::fs::read_dir(self.folder.join("reviews")).into_iter().flatten().flatten().map(|e| e.path());
+        let mut out: Vec<_> = files.filter(|p| p.extension().is_some_and(|e| e == "json")).filter_map(|p| Some((p.clone(), Self::review(&p)?))).collect();
+        out.sort_by_key(|(_, review)| review.made);
+        out
+    }
+
+    /// The user decided about this review. What could not go stays in it, for
+    /// another try.
+    pub fn settle(&self, path: &Path, mut review: Review, stayed: &[Item]) -> io::Result<()> {
+        for app in &mut review.apps {
+            app.found.retain(|f| stayed.iter().any(|item| f.item.covers(item)));
+        }
+        review.apps.retain(|app| !app.found.is_empty());
+        if review.apps.is_empty() { std::fs::remove_file(path) } else { write(path, &review) }
+    }
+
+    /// A short diary, to find out why something was or was not noticed.
+    pub fn log(&self, text: &str) {
+        let path = self.folder.join("catcher.log");
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > LONGEST_LOG) {
+            let _ = std::fs::rename(&path, path.with_extension("old.log"));
+        }
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let file = std::fs::create_dir_all(&self.folder).and_then(|_| std::fs::File::options().create(true).append(true).open(path));
+        // Without a diary everything still works.
+        let _ = file.and_then(|mut f| writeln!(f, "{time} {text}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_or_foreign_files_are_ignored() {
+        let folder = std::env::temp_dir().join(format!("catcher-store-{}", std::process::id()));
+        let store = Store::at(folder.clone());
+        assert!(store.index().is_empty());
+        std::fs::create_dir_all(&folder).unwrap();
+        for text in ["", "{", r#"{"format":2,"content":[]}"#, r#"{"format":1,"content":[{"app":{"id":"x","folders":["C:\\Foo\\..\\Windows"]}}]}"#] {
+            std::fs::write(store.index_file(), text).unwrap();
+            assert!(store.index().is_empty(), "{text}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

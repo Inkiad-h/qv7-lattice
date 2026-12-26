@@ -1,0 +1,8 @@
+# Build output
+target/
+bin/
+obj/
+/prototype-csharp/run/
+*.exe
+*.dll
+*.pdb

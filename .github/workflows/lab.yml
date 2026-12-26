@@ -1,0 +1,80 @@
+name: Test lab
+# Started by hand, because it uses many minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: Chocolatey packages, separated by spaces. Empty means all in crates/lab/apps.txt
+        default: ""
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      apps: ${{ steps.list.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        shell: bash
+        env:
+          APPS: ${{ inputs.apps }}
+        run: |
+          [ -n "$APPS" ] || APPS=$(sed 's/#.*//' crates/lab/apps.txt)
+          echo "apps=$(echo "$APPS" | tr -s ' \r\n' '\n' | jq -Rnc '[inputs | select(test("^[A-Za-z0-9._-]+$"))]')" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release --locked -p cli -p catcher -p lab -p nasty
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: target/release/ocd*.exe
+          if-no-files-found: error
+          retention-days: 5
+  app:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        app: ${{ fromJson(needs.build.outputs.apps) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: programs
+      - name: Test
+        shell: pwsh
+        env:
+          OCD_LAB: "yes"
+          APP: ${{ matrix.app }}
+        run: |
+          New-Item -ItemType Directory work | Out-Null
+          & programs\ocd-lab.exe test $env:APP programs work
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ matrix.app }}
+          path: work/report-*.json
+          retention-days: 30
+  summary:
+    needs: [build, app]
+    if: always() && needs.build.result == 'success'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: all
+          merge-multiple: true
+      - name: Summary
+        shell: bash
+        run: |
+          set +e
+          all/ocd-lab.exe summary all > summary.md
+          code=$?
+          cat summary.md
+          head -c 900000 summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit $code
