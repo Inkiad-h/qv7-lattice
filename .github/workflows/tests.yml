@@ -25,5 +25,5 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: tests-${{ strategy.job-index }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: tests-${{ strategy.job-index }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
       - run: cargo test --locked --no-fail-fast ${{ matrix.part }} -- --show-output

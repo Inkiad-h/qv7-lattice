@@ -17,7 +17,7 @@ mod places;
 
 pub use evidence::{ALL_INSIDE_GOES, Claim, Evidence, LINK_GONE, PROGRAM_GONE, Strength};
 pub use item::Item;
-pub use judge::{Facts, Kind, ONE_SIGN, Presence, Rating, Verdict, Veto, World, judge};
+pub use judge::{Facts, Kind, ONE_SIGN, Presence, Rating, Uses, Verdict, Veto, World, judge};
 pub use names::{exactly_named, is_general, is_makers_name, is_of_an_installer, name_without_version, same_maker, same_name, starts_with_name};
 pub use path::{Hive, RegPath, WinPath};
 pub use places::Places;

@@ -1,0 +1,72 @@
+name: Release
+# Builds what people download, installs it, looks whether it works, and uninstalls it.
+# It publishes nothing.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: release-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+      - run: cargo build --release --locked -p window -p catcher -p admin
+      - name: Pack
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq "window" }).version
+          New-Item -ItemType Directory out, out\portable | Out-Null
+          Copy-Item target\release\ocd-window.exe, target\release\ocd-catcher.exe, target\release\ocd-admin.exe, LICENSE out\portable
+          choco install innosetup --no-progress --yes | Select-Object -Last 3
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\iscc.exe", "$env:ProgramFiles\Inno Setup*\iscc.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          & $iscc /Qp "/DVersion=$version" "/DFrom=$PWD\out\portable" "/O$PWD\out" setup\ocd.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive out\portable\* out\ocd-portable.zip
+          Get-ChildItem out -Recurse -File | Select-Object Name, Length | Format-Table | Out-String
+          # Nothing of the Visual C++ runtime may be needed.
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find "VC\Tools\MSVC\**\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          foreach ($p in Get-ChildItem out\portable\*.exe) {
+            $needs = & $dumpbin /dependents $p | Select-String "^\s+\S+\.dll$" | ForEach-Object { $_.Line.Trim() }
+            "$($p.Name): $($needs -join ', ')"
+            if ($needs -match "vcruntime|msvcp|ucrtbase|api-ms-win-crt") { "::error::$($p.Name) needs the Visual C++ runtime"; exit 1 }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            out/ocd-setup.exe
+            out/ocd-portable.zip
+          retention-days: 14
+  try:
+    needs: build
+    runs-on: ${{ matrix.windows }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 2022 is as old as Windows 10, version 21H2, and looks like it.
+        windows: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: out
+      - name: Try
+        shell: powershell
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+          & .github\drive\setup.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.windows }}
+          path: pictures
+          if-no-files-found: ignore

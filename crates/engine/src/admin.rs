@@ -184,6 +184,17 @@ impl Admin {
     }
 }
 
+/// From here on, Windows lets this program not follow links between folders that
+/// normal programs made. Older versions of Windows cannot do this, so it is only a
+/// second wall behind our own checks. Programs that we start would get it as well,
+/// and the helper starts none.
+fn refuse_planted_links() -> bool {
+    use windows_sys::Win32::System::Threading::{ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy};
+    let enforce = 1u32;
+    // SAFETY: the policy is one number of this size.
+    unsafe { SetProcessMitigationPolicy(ProcessRedirectionTrustPolicy, (&raw const enforce).cast(), size_of::<u32>()) != 0 }
+}
+
 /// The helper's whole life: answers until the window hangs up.
 pub fn serve(name: &str) -> io::Result<()> {
     // Another kind of file could make us wait forever, or lead elsewhere.
@@ -191,6 +202,9 @@ pub fn serve(name: &str) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let is_admin = remove::use_admin_rights();
+    if is_admin {
+        refuse_planted_links();
+    }
     // Whoever is at the other end may see who we are, but may not act as us.
     let file = File::options().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(name)?;
     let mut line = Line::new(file)?;

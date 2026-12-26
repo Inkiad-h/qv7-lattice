@@ -138,6 +138,40 @@ pub struct World {
     noted: BTreeMap<String, Vec<usize>>,
 }
 
+/// What one app is known to use, by the names under which `World` keeps it.
+#[derive(Debug, Default)]
+pub struct Uses {
+    paths: Vec<String>,
+    others: Vec<String>,
+    noted: Vec<String>,
+}
+
+impl Uses {
+    pub fn of(places: &Places, app: &App, claims: &[Claim]) -> Uses {
+        let mut out = Uses::default();
+        // Some installers list a place such as Program Files as "theirs". Counting
+        // that would make them a user of everything inside it.
+        let is_shared = |item: &Item| matches!(places.check(item), Some(Veto::SharedPlace));
+        out.paths.extend(app.folders.iter().filter(|f| !is_shared(&Item::Folder((*f).clone()))).map(|f| f.key().to_string()));
+        // The key of a file extension may have come with one app, but others put
+        // their entries into it later.
+        let is_for_all = |c: &Claim| is_shared(&c.item) || (c.evidence == Evidence::SeenArriving && places.check(&c.item).is_some());
+        // A similar name is no reason to say an app uses something. That case is
+        // handled by name in `judge`, where it can only make us more careful.
+        for claim in claims.iter().filter(|c| c.evidence.strength() > Strength::Weak && !is_for_all(c)) {
+            // An installer's record says what it wrote once. The registry says what is there.
+            let is_record = matches!(claim.evidence, Evidence::MsiRecord | Evidence::InnoRecord | Evidence::NsisRecord);
+            let list = match claim.item.path() {
+                Some(_) => &mut out.paths,
+                None if is_record && Places::is_in_extension(&claim.item) => &mut out.noted,
+                None => &mut out.others,
+            };
+            list.push(other_key(&claim.item));
+        }
+        out
+    }
+}
+
 fn other_key(item: &Item) -> String {
     match item {
         Item::Service(name) => format!("service {}", name.to_lowercase()),
@@ -174,30 +208,19 @@ impl World {
 
     /// Adds an installed app and what it is known to use.
     pub fn add(&mut self, app: App, claims: &[Claim]) {
+        let uses = Uses::of(&self.places, &app, claims);
+        self.add_with(app, uses);
+    }
+
+    /// The same, when the slow part was done before.
+    pub fn add_with(&mut self, app: App, uses: Uses) {
         let who = self.living.len();
-        // Some installers list a place such as Program Files as "theirs". Counting
-        // that would make them a user of everything inside it.
-        let is_shared = |item: &Item| matches!(self.places.check(item), Some(Veto::SharedPlace));
-        let own = app.folders.iter().filter(|f| !is_shared(&Item::Folder((*f).clone())));
-        for folder in own {
-            self.paths.entry(folder.key().into()).or_default().push(who);
-        }
-        // The key of a file extension may have come with one app, but others put
-        // their entries into it later.
-        let is_for_all = |c: &Claim| is_shared(&c.item) || (c.evidence == Evidence::SeenArriving && self.places.check(&c.item).is_some());
-        // A similar name is no reason to say an app uses something. That case is
-        // handled by name in `judge`, where it can only make us more careful.
-        for claim in claims.iter().filter(|c| c.evidence.strength() > Strength::Weak && !is_for_all(c)) {
-            // An installer's record says what it wrote once. The registry says what is there.
-            let is_record = matches!(claim.evidence, Evidence::MsiRecord | Evidence::InnoRecord | Evidence::NsisRecord);
-            let map = match claim.item.path() {
-                Some(_) => &mut self.paths,
-                None if is_record && Places::is_in_extension(&claim.item) => &mut self.noted,
-                None => &mut self.others,
-            };
-            let list = map.entry(other_key(&claim.item)).or_default();
-            if list.last() != Some(&who) {
-                list.push(who);
+        for (map, list) in [(&mut self.paths, uses.paths), (&mut self.others, uses.others), (&mut self.noted, uses.noted)] {
+            for key in list {
+                let list = map.entry(key).or_default();
+                if list.last() != Some(&who) {
+                    list.push(who);
+                }
             }
         }
         self.living.push(app);

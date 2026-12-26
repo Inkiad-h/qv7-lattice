@@ -76,6 +76,7 @@ fn main() {
 fn main() {
     use std::path::PathBuf;
     use std::sync::Arc;
+    engine::note_crashes();
     let mut args = std::env::args_os().skip(1);
     let task = args.next().unwrap_or_default();
     let files: Vec<PathBuf> = args.map(PathBuf::from).collect();

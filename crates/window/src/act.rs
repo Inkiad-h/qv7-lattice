@@ -81,6 +81,16 @@ impl Works for Shell {
     fn engine(&self) -> Option<Arc<Work>> {
         self.work.clone()
     }
+
+    fn broke(&mut self, cx: &mut Context<Self>) {
+        self.is_undoing = false;
+        let is_waiting = |stage: &Stage| matches!(stage, Stage::Saving | Stage::Uninstalling { .. } | Stage::Looking { .. } | Stage::Queue | Stage::Removing { .. });
+        match self.flow.as_mut().filter(|f| self.route == Route::Flow && is_waiting(&f.stage)) {
+            Some(flow) => flow.stage = Stage::Failed("OCD made a mistake and had to stop this.".into()),
+            None => self.tell(false, "Something went wrong here", "OCD made a mistake and had to stop this. Please try it again.", cx),
+        }
+        cx.notify();
+    }
 }
 
 impl Shell {
@@ -351,6 +361,14 @@ impl Shell {
         add("Folder", self.find(id).and_then(|l| folder_of(&l.installed)).map(|f| f.to_string()));
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\r\n")));
         self.show_over(None, cx);
+    }
+
+    /// What somebody needs who is asked for help. It names no files.
+    pub fn copy_problem(&mut self, cx: &mut Context<Self>) {
+        let Some(Flow { stage: Stage::Failed(why), name, ids, .. }) = &self.flow else { return };
+        let version = ids.first().and_then(|id| self.app(id)).map(|a| format!(" {}", a.version)).unwrap_or_default();
+        let lines = [format!("{} on {}", engine::VERSION, engine::windows_version()), format!("{name}{version}"), why.to_string()];
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\r\n")));
     }
 
     /// Opens the page for a new uninstall or review.

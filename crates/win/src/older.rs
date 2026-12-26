@@ -37,7 +37,8 @@ struct Gone {
     is_hollow: bool,
 }
 
-/// The outermost folder around this file that is gone.
+/// The outermost folder around this file that is gone. Places for many apps count as
+/// there, also when no app is in them any more.
 fn outermost_gone(file: &WinPath, is_there: &dyn Fn(&WinPath) -> bool) -> Option<WinPath> {
     let above = std::iter::successors(file.parent(), WinPath::parent).take_while(|p| !p.is_drive() && !is_there(p));
     above.last()
@@ -122,7 +123,8 @@ impl Pc {
         let is_in = |roots: &[WinPath], path: &WinPath| roots.iter().any(|r| path.is_same_or_inside(r));
         let may_be_an_app = |r: &&Registration| {
             let elsewhere = [&places.windows, &places.common_files, &places.temp, &places.user_content];
-            !is_of_windows(&r.target) && !elsewhere.iter().any(|roots| is_in(roots, &r.target)) && !is_in(&places.shortcuts, &r.target)
+            // Windows brings some of these for programs that it does not have.
+            r.what != "Browser permission" && !is_of_windows(&r.target) && !elsewhere.iter().any(|roots| is_in(roots, &r.target)) && !is_in(&places.shortcuts, &r.target)
         };
         let mut targets: Vec<&WinPath> = self.registrations.iter().filter(may_be_an_app).map(|r| &r.target).collect();
         targets.dedup();
@@ -134,7 +136,7 @@ impl Pc {
         let is_living = |folder: &WinPath| homes.iter().any(|h| folder.is_same_or_inside(h) || h.is_inside(folder)) || self.is_named_after_another(&nobody, folder.name());
         let roots: Vec<WinPath> = places.app_data.iter().filter_map(|a| a.join("Programs")).chain([&places.program_files, &places.program_data, &places.app_data].into_iter().flatten().cloned()).collect();
         let root_of = |path: &WinPath| roots.iter().filter(|r| path.is_inside(r)).max_by_key(|r| r.as_str().len());
-        let is_there = |p: &WinPath| file_presence(p).0 != Presence::Missing;
+        let is_there = |p: &WinPath| roots.contains(p) || file_presence(p).0 != Presence::Missing;
         let mut out: BTreeMap<WinPath, Gone> = BTreeMap::new();
         for file in missing {
             let (folder, is_hollow) = match outermost_gone(&file, &is_there) {

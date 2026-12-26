@@ -16,6 +16,9 @@ pub trait Works: Sized + 'static {
     /// Nothing when it only shows made-up apps.
     fn engine(&self) -> Option<Arc<Work>>;
 
+    /// The work crashed, so it never gives a result.
+    fn broke(&mut self, cx: &mut Context<Self>);
+
     /// Does something that takes time. `heard` gets every step and `done` the result.
     fn work_on<M: Send + 'static, T: Send + 'static>(
         &self,
@@ -45,6 +48,9 @@ pub trait Works: Sized + 'static {
                 if is_open.is_err() {
                     return;
                 }
+            }
+            if done.is_some() {
+                _ = this.update(cx, |this, cx| this.broke(cx));
             }
         })
         .detach();

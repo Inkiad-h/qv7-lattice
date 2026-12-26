@@ -278,7 +278,14 @@ impl Shell {
                 message(sign(Mood::Plain), "Restart to finish", format!("{name} needs a restart to go completely. OCD looks for leftovers after that."), buttons, cx)
             }
             Stage::Failed(why) => {
-                let buttons = vec![button("close", "Close", Shell::leave_flow).accent().into_any_element()];
+                let again = if flow.is_older { Shell::look_for_older } else { Shell::try_uninstall_again };
+                let mut buttons = vec![
+                    button("copy", "Copy details", Shell::copy_problem).into_any_element(),
+                    button("close", "Close", Shell::leave_flow).into_any_element(),
+                ];
+                if flow.is_older || !flow.ids.is_empty() {
+                    buttons.insert(0, button("again", "Try again", again).accent().into_any_element());
+                }
                 message(sign(Mood::Bad), "Something went wrong here", format!("{why} Nothing more was removed."), buttons, cx)
             }
             _ => div(),

@@ -8,7 +8,7 @@ use crate::look::{Context, Size, look};
 use crate::naming::{self, DataPlaces};
 use crate::registrations::{self, HIVES, Registration, kept_under};
 use crate::processes::{self, Running};
-use rules::{App, Claim, Evidence, Facts, Hive, Item, Kind, ONE_SIGN, Places, Presence, Rating, RegPath, Verdict, Veto, WinPath, World, judge, same_name};
+use rules::{App, Claim, Evidence, Facts, Hive, Item, Kind, ONE_SIGN, Places, Presence, Rating, RegPath, Uses, Verdict, Veto, WinPath, World, judge, same_name};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -172,8 +172,13 @@ fn join_hidden_parts(apps: Vec<Known>) -> Vec<Known> {
 
 fn world_of(folders: &Folders, apps: &[Known]) -> World {
     let mut world = World::new(folders.places.clone());
-    for known in apps.iter().filter(|k| !k.installed.helper) {
-        world.add(known.installed.app.clone(), &known.claims);
+    let living: Vec<&Known> = apps.iter().filter(|k| !k.installed.helper).collect();
+    // These do not come back in the order of the list.
+    let numbers: Vec<usize> = (0..living.len()).collect();
+    let mut uses = crate::parallel(&numbers, |some| some.iter().map(|n| (*n, Uses::of(&folders.places, &living[*n].installed.app, &living[*n].claims))).collect());
+    uses.sort_by_key(|(n, _)| *n);
+    for (n, uses) in uses {
+        world.add_with(living[n].installed.app.clone(), uses);
     }
     world
 }

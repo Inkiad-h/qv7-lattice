@@ -246,12 +246,14 @@ fn the_whole_way() {
     assert!(matches!(work.shelf.history()[0].fate, Fate::Deleted(_)));
 
     // One that is made for one user only, and one from the Store.
-    for (name, words) in [("Greenshot", "/VERYSILENT"), ("EarTrumpet", "")] {
+    for (name, words) in [("Greenshot", "/VERYSILENT /SUPPRESSMSGBOXES"), ("EarTrumpet", "")] {
         let Some(app) = find(name) else {
             println!("{name} could not be installed here");
             continue;
         };
         println!("{name}: {:?}", app.app);
+        // Its installer started it, and its uninstaller would ask to close it.
+        run_program(&["taskkill", "/f", "/im", &format!("{name}.exe")]);
         let ended = uninstall(&work, &quiet(app, words));
         match &ended {
             Ended::Left(left) => show(left),

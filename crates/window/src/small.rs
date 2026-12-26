@@ -31,7 +31,7 @@ pub enum Page {
     Done { items: usize, bytes: u64, until: Day },
     SomeStayed { gone: usize, of: usize, bytes: u64, why: SharedString },
     /// Brought back, or put off until the next restart.
-    Said { head: SharedString, text: SharedString },
+    Said { mood: look::Mood, head: SharedString, text: SharedString },
 }
 
 #[derive(Default)]
@@ -56,6 +56,12 @@ pub struct Small {
 impl Works for Small {
     fn engine(&self) -> Option<Arc<Work>> {
         self.work.clone()
+    }
+
+    fn broke(&mut self, cx: &mut Context<Self>) {
+        let text = "OCD made a mistake and had to stop this. The leftovers wait in the OCD window.";
+        self.page = Some(Page::Said { mood: look::Mood::Bad, head: "Something went wrong here".into(), text: text.into() });
+        cx.notify();
     }
 }
 
@@ -190,8 +196,8 @@ impl Small {
             }),
             |this, problem, cx| {
                 this.page = Some(match problem {
-                    None => Page::Said { head: "The leftovers are back".into(), text: "Everything is where it was before.".into() },
-                    Some(why) => Page::Said { head: "Not everything came back".into(), text: format!("{why} The history in OCD has more.").into() },
+                    None => Page::Said { mood: look::Mood::Good, head: "The leftovers are back".into(), text: "Everything is where it was before.".into() },
+                    Some(why) => Page::Said { mood: look::Mood::Careful, head: "Not everything came back".into(), text: format!("{why} The history in OCD has more.").into() },
                 });
                 this.say_goodbye(cx);
                 cx.notify();
@@ -206,8 +212,8 @@ impl Small {
             move |work| work.remove_later(&lefts, &rest),
             |this, result, cx| {
                 this.page = Some(match result {
-                    Ok(()) => Page::Said { head: "They go after the next restart".into(), text: "OCD removes them when you sign in again.".into() },
-                    Err(problem) => Page::Said { head: "This could not be noted".into(), text: problem.sentence().into() },
+                    Ok(()) => Page::Said { mood: look::Mood::Good, head: "They go after the next restart".into(), text: "OCD removes them when you sign in again.".into() },
+                    Err(problem) => Page::Said { mood: look::Mood::Careful, head: "This could not be noted".into(), text: problem.sentence().into() },
                 });
                 this.say_goodbye(cx);
                 cx.notify();
@@ -329,8 +335,8 @@ impl Small {
                 let top = self.ending(look::Mood::Careful, format!("{gone} of {} removed", words::count(of, "leftover")).into(), text.into(), cx);
                 div().flex().flex_col().gap(px(4.)).child(top).child(div().flex().ml(px(32.)).child(link)).child(Self::buttons(buttons))
             }
-            Page::Said { head, text } => {
-                let top = self.ending(look::Mood::Good, head, text, cx);
+            Page::Said { mood, head, text } => {
+                let top = self.ending(mood, head, text, cx);
                 div().flex().flex_col().gap(px(12.)).child(top).child(Self::buttons(vec![close(cx, "Close").accent()]))
             }
         }

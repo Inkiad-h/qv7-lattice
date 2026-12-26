@@ -220,6 +220,7 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("27-permission", (1120., 740.), false),
     ("28-nothing-left", (1120., 740.), false),
     ("29-still-installed", (1120., 740.), false),
+    ("29b-failed", (1120., 740.), false),
     ("30-no-uninstaller", (1120., 740.), false),
     ("31-restart", (1120., 740.), false),
     ("32-confirm-several", (1120., 740.), false),
@@ -285,6 +286,7 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
         "15" => shell.apps.sources = [Origin::Steam, Origin::Epic].into(),
         "16" => shell.apps.view = View::Unused,
         "17" => shell.apps.view = View::Preinstalled,
+        "29b" => ending(shell, Stage::Failed("Windows did not let OCD read the whole list of installed apps.".into())),
         "20" => ending(shell, Stage::Uninstalling { files: 412, entries: 96 }),
         "21" => set(shell, flow(Stage::Review, vec![nimbus()])),
         "21b" => {

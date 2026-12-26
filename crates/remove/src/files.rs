@@ -129,20 +129,25 @@ fn keeps_rights(path: &WinPath) -> bool {
 }
 
 /// Makes a folder that normal programs cannot change, nor look into. If somebody
-/// made it before us, it is taken from them.
+/// made it before us, it is put aside. Only changing its rights would not be enough,
+/// because whoever still has it open could change them back.
 pub fn make_protected(folder: &WinPath) -> Result<(), Problem> {
     if !keeps_rights(folder) {
         return make(folder);
     }
-    let made = with_descriptor(ADMINS_ONLY, |descriptor| {
+    let create = || with_descriptor(ADMINS_ONLY, |descriptor| {
         let attributes = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
         // SAFETY: the name ends with zero, and both outlive the call.
         if unsafe { CreateDirectoryW(long(folder).as_ptr(), &attributes) } == 0 { Err(Problem::last()) } else { Ok(()) }
-    })?;
-    match made {
+    });
+    match create()? {
         Err(Problem::Taken) if !is_real_folder(folder) => Err(Problem::LeadsElsewhere),
         Err(Problem::Taken) if is_protected(folder)? => Ok(()),
-        Err(Problem::Taken) => set_rights(folder, ADMINS_ONLY, WRITE_DAC | WRITE_OWNER, OWNER_SECURITY_INFORMATION),
+        Err(Problem::Taken) => {
+            let aside = (1..100).filter_map(|n| WinPath::parse(&format!("{folder} (not ours {n})"))).find(|p| !exists(p));
+            rename(folder, &aside.ok_or(Problem::Taken)?)?;
+            create()?
+        }
         other => other,
     }
 }

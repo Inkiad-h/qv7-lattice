@@ -1,0 +1,38 @@
+# Installs OCD, uses it for a moment, and uninstalls it. Nothing may stay.
+. $PSScriptRoot\hands.ps1
+$W = "ocd-window"
+$places = "$env:ProgramFiles\OCD", "$env:LOCALAPPDATA\OCD", "$env:ProgramData\OCD", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\OCD.lnk"
+$bad = 0
+function Check($what, $is) { if ($is) { Say "ok: $what" } else { Say "WRONG: $what"; $script:bad++ } }
+try {
+    Start-Process out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$PWD\install.log" -Wait
+    Check "it is installed" (Test-Path "$env:ProgramFiles\OCD\ocd-window.exe")
+    Check "it is in the Start menu" (Test-Path $places[3])
+    $own = Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq "OCD"
+    Say "$($own.DisplayName) | $($own.DisplayVersion) | $($own.DisplayIcon) | $($own.EstimatedSize) KB"
+    $since = $script:Clock.Elapsed.TotalSeconds
+    Start-Process "$env:ProgramFiles\OCD\ocd-window.exe"
+    Click-On $W "^Start$"
+    Check "the catcher runs" (Find-It $W "^Apps$" 20)
+    Start-Sleep 3
+    Snap "1-apps"
+    Get-Process ocd-* | ForEach-Object { Say "$($_.Name): $([int]($_.WorkingSet64 / 1MB)) MB, private $([int]($_.PrivateMemorySize64 / 1MB)) MB, $([math]::Round($_.TotalProcessorTime.TotalSeconds, 1)) s of processor time" }
+    # An update while everything is open.
+    Start-Process out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+    Start-Sleep 2
+    Check "the catcher goes on after an update" (Get-Process ocd-catcher -ErrorAction SilentlyContinue)
+    Get-Process $W -ErrorAction SilentlyContinue | Stop-Process
+    Start-Process "$env:ProgramFiles\OCD\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+    Wait-Until "its uninstaller is done" 30 { -not (Get-Process _iu* -ErrorAction SilentlyContinue) }
+    Start-Sleep 1
+    Check "nothing runs any more" (-not (Get-Process ocd-* -ErrorAction SilentlyContinue))
+    foreach ($p in $places) { Check "$p is gone" (-not (Test-Path $p)) }
+    Check "it does not start with Windows any more" (-not (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).OCD)
+    $names = foreach ($root in "HKCU\Software", "HKLM\SOFTWARE") { reg query $root /s /f "ocd-window" 2>$null | Where-Object { $_ -match "^HKEY" } }
+    Say "other traces: $($names -join '; ')"
+} catch {
+    Say "PROBLEM: $_ $($_.ScriptStackTrace)"
+    Snap "problem"
+    $bad++
+}
+if ($bad) { "::error::$bad things are wrong"; exit 1 }

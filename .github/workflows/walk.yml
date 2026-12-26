@@ -20,7 +20,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: walk-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: walk-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
       - run: cargo build --locked -p admin && cargo test --locked -p engine --test whole_way --no-run
       - name: Walk
         shell: pwsh

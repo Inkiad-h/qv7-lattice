@@ -19,7 +19,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: pictures-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: pictures-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
       - run: cargo build --locked -p window -p catcher -p admin
       - name: Drive
         shell: powershell

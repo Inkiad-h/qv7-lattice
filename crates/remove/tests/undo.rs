@@ -172,6 +172,54 @@ fn links_are_not_followed() {
     assert!(removals(&room.home).is_empty() && !files::exists(&room.path(&format!(r"OCD\removed\{}", id.unwrap()))));
 }
 
+/// Somebody swaps a folder on the way for a link, again and again, while we work.
+#[test]
+fn nobody_can_swap_a_folder_under_our_hands() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let room = Room::new("swap");
+    for n in 0..40 {
+        room.write(&format!(r"Victim\Data\{n}.txt"), "precious");
+    }
+    let victim = room.all("Victim");
+    let is_over = AtomicBool::new(false);
+    let (way, aside, target) = (room.path("App"), room.path("App aside"), room.path("Victim"));
+    let swaps = std::thread::scope(|s| {
+        let swapping = s.spawn(|| {
+            let mut swaps = 0;
+            while !is_over.load(Ordering::Relaxed) {
+                if std::fs::rename(way.as_str(), aside.as_str()).is_ok() {
+                    let linked = Command::new("cmd").args(["/C", "mklink", "/J", way.as_str(), target.as_str()]).output();
+                    swaps += usize::from(linked.is_ok_and(|o| o.status.success()));
+                    // Removes the link only.
+                    let _ = std::fs::remove_dir(way.as_str());
+                    let _ = std::fs::rename(aside.as_str(), way.as_str());
+                }
+                std::thread::yield_now();
+            }
+            swaps
+        });
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 8 {
+            for n in 0..40 {
+                let _ = std::fs::create_dir_all(room.path(r"App\Data").as_str());
+                let _ = std::fs::write(room.path(&format!(r"App\Data\{n}.txt")).as_str(), "precious");
+            }
+            let (id, _) = room.take(&room.folder(r"App\Data"), &[]);
+            if let Some(id) = id {
+                let _ = undo(&room.home, &room.folders, id);
+                let _ = forget(&room.home, &room.folders, id);
+            }
+        }
+        is_over.store(true, Ordering::Relaxed);
+        swapping.join().unwrap()
+    });
+    assert!(swaps > 20, "it was swapped only {swaps} times");
+    let _ = std::fs::remove_dir(way.as_str()).or_else(|_| std::fs::remove_dir_all(way.as_str()));
+    // The same names lie in both, so an undo may have put a file there. None is gone.
+    let now = room.all("Victim");
+    victim.iter().for_each(|(file, text)| assert_eq!(now.get(file), Some(text), "{file} must stay"));
+}
+
 #[test]
 fn an_undo_works_after_a_power_cut() {
     let room = Room::new("power");
@@ -363,6 +411,15 @@ fn the_machines_part_comes_back_too() {
     let problems = room.undo(id);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(state(), before);
+
+    // Somebody made our folder first and keeps it open, to change it later.
+    let early = room.path("early");
+    files::make(&early.join("removed").unwrap()).unwrap();
+    let open = std::fs::File::options().read(true).access_mode(0x000F_0000 | 0x0012_0089).custom_flags(0x0200_0000).open(early.as_str()).unwrap();
+    files::make_protected(&early).unwrap();
+    assert!(files::is_protected(&early).unwrap() && files::entries(&early).unwrap().is_empty());
+    assert!(files::exists(&room.path(r"early (not ours 1)\removed")), "what they have open is another folder now");
+    drop(open);
 
     // A journal that anybody could have written is not believed.
     let planted = room.home.machine.join(r"removed\5").unwrap();
