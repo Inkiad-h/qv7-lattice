@@ -1,16 +1,13 @@
 . "$PSScriptRoot\window.ps1"
-New-Item -ItemType Directory shots -Force | Out-Null
-choco install winscp.install -y --no-progress | Select-Object -Last 3
-New-Item -ItemType Directory rival -Force | Out-Null
+New-Item -ItemType Directory shots, rival -Force | Out-Null
+choco install winscp.install -y --no-progress | Select-Object -Last 2
 Invoke-WebRequest https://uninstalr.com/Uninstalr_Portable.exe -OutFile rival\u.exe
-Get-FileHash rival\u.exe | ForEach-Object Hash
-$s = Get-AuthenticodeSignature rival\u.exe; "$($s.Status) $($s.SignerCertificate.Subject)"
-(Get-Item rival\u.exe).VersionInfo | Format-List FileVersion, ProductName
 $p = Start-Process "$PWD\rival\u.exe" -PassThru
-foreach ($t in 5, 20, 45, 80) {
-  while (((Get-Date) - $p.StartTime).TotalSeconds -lt $t) { Start-Sleep 1 }
-  Save-Screen "t$t"
-}
-"exited: $($p.HasExited)"
-Get-Process | Where-Object { $_.Path -like '*rival*' } | ForEach-Object { "== $($_.Id) $($_.Path)"; [Win]::List($_.Id); Show-Tree $_.Id | Select-Object -First 200 }
+function Look($n) { Save-Screen $n; "#### $n"; [Win]::List($p.Id) | Where-Object { $_ -notlike '* hidden' } }
+$n = 0
+do { Start-Sleep 5; $n += 5; $busy = [Win]::List($p.Id) | Where-Object { $_ -like '*alignWaitImg*' -and $_ -notlike '* hidden' } } while (($busy -or $n -lt 15) -and $n -lt 900)
+"scan took $n s"
+Look 'a-list'
+[Win]::Click(850, 18); Start-Sleep 3; Look 'b-settings'
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2; Look 'c-back'
 Get-ChildItem rival

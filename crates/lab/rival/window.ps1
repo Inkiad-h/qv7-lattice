@@ -15,6 +15,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(200); mouse_event(2,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4,0,0,0,IntPtr.Zero); }
   static string Line(IntPtr h, string pad) {
     var t = new StringBuilder(300); var c = new StringBuilder(200); Rect r;
     GetWindowText(h, t, 300); GetClassName(h, c, 200); GetWindowRect(h, out r);
