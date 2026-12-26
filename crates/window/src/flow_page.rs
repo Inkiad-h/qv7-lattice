@@ -543,7 +543,7 @@ fn tick_box(tick: CheckBox) -> Div {
     div().w(px(20.)).flex_none().overflow_hidden().child(tick.min_w(px(20.)))
 }
 
-fn sign_color(mood: Mood, cx: &App) -> gpui_winui::theme::Color {
+pub fn sign_color(mood: Mood, cx: &App) -> gpui_winui::theme::Color {
     gpui_winui::active_theme(cx).color(match mood {
         Mood::Good => keys::SYSTEM_FILL_COLOR_SUCCESS_BRUSH,
         Mood::Careful => keys::SYSTEM_FILL_COLOR_CAUTION_BRUSH,

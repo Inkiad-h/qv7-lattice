@@ -1,4 +1,5 @@
-//! The window of OCD.
+//! The windows of OCD: the large one, and the small one that asks after an app was
+//! uninstalled somewhere else.
 #![cfg_attr(not(feature = "show"), windows_subsystem = "windows")]
 mod act;
 mod apps_page;
@@ -9,48 +10,141 @@ mod look;
 mod other_pages;
 #[cfg(feature = "show")]
 mod photo;
+mod place;
 #[cfg(feature = "show")]
 mod sample;
 mod shell;
+mod small;
 mod state;
 
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use gpui_winui::{SystemBackdrop, WinUiRoot};
+use gpui::{App, AppContext, Bounds, Entity, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px, size};
+use gpui_winui::{Root, SystemBackdrop, WinUiRoot};
 use shell::Shell;
+use small::Small;
 
-fn main() {
-    #[cfg(feature = "show")]
-    engine::when::pretend(sample::NOW);
-    gpui_platform::application().run(|cx: &mut App| {
-        gpui_winui::init(cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1120.), px(740.)), cx))),
-            window_min_size: Some(size(px(500.), px(500.))),
-            titlebar: Some(TitlebarOptions { title: Some(engine::NAME.into()), appears_transparent: true, ..Default::default() }),
-            // It is shown when its first picture is ready, so that nothing flashes.
-            show: false,
-            ..Default::default()
-        };
-        let shell = cx.new(Shell::new);
-        let content = shell.clone();
-        let opened = WinUiRoot::open_window(options, SystemBackdrop::Mica, cx, move |_, _| content);
-        cx.spawn(async move |cx| {
-            let Ok(root) = opened.await else { return };
-            let _ = root.update(cx, |_, window, _| window.activate_window());
-            let _ = cx.update(|cx| ready(root, shell, cx));
-        })
-        .detach();
-    });
+fn titlebar() -> Option<TitlebarOptions> {
+    Some(TitlebarOptions { title: Some(engine::NAME.into()), appears_transparent: true, ..Default::default() })
+}
+
+/// Opens the large window and then does something with it.
+fn open_large(cx: &mut App, then: impl FnOnce(WindowHandle<Root>, Entity<Shell>, &mut App) + 'static) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1120.), px(740.)), cx))),
+        window_min_size: Some(size(px(500.), px(500.))),
+        titlebar: titlebar(),
+        // It is shown when its first picture is ready, so that nothing flashes.
+        show: false,
+        ..Default::default()
+    };
+    let shell = cx.new(Shell::new);
+    let content = shell.clone();
+    let opened = WinUiRoot::open_window(options, SystemBackdrop::Mica, cx, move |_, _| content);
+    cx.spawn(async move |cx| {
+        let Ok(root) = opened.await else { return };
+        let _ = root.update(cx, |_, window, _| window.activate_window());
+        cx.update(|cx| then(root, shell, cx));
+    })
+    .detach();
+}
+
+/// Opens the small window. It never takes the keyboard away from anybody.
+fn open_small(cx: &mut App, small: Entity<Small>) -> gpui::Task<gpui::Result<WindowHandle<Root>>> {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(small::WIDTH), px(320.)), cx))),
+        titlebar: titlebar(),
+        focus: false,
+        is_resizable: false,
+        is_minimizable: false,
+        ..Default::default()
+    };
+    WinUiRoot::open_window(options, SystemBackdrop::Mica, cx, move |_, _| small)
 }
 
 #[cfg(feature = "show")]
-fn ready(root: gpui::WindowHandle<gpui_winui::Root>, shell: gpui::Entity<Shell>, cx: &mut App) {
-    let mut args = std::env::args().skip(1);
-    let folder = args.next().unwrap_or_else(|| "pictures".into());
-    photo::run(root, shell, folder.into(), args.collect(), cx);
+fn main() {
+    engine::when::pretend(sample::NOW);
+    gpui_platform::application().run(|cx: &mut App| {
+        gpui_winui::init(cx);
+        let mut args = std::env::args().skip(1);
+        let folder = args.next().unwrap_or_else(|| "pictures".into());
+        open_large(cx, move |root, shell, cx| photo::run(root, shell, folder.into(), args.collect(), cx));
+    });
 }
 
 #[cfg(not(feature = "show"))]
-fn ready(_root: gpui::WindowHandle<gpui_winui::Root>, shell: gpui::Entity<Shell>, cx: &mut App) {
-    shell.update(cx, |shell, cx| shell.begin(engine::Work::new(), cx));
+fn main() {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    let mut args = std::env::args_os().skip(1);
+    let task = args.next().unwrap_or_default();
+    let files: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    let work = engine::Work::new();
+    if task == "--review" || task == "--after-restart" {
+        let Some(work) = work.map(Arc::new) else { return };
+        // The one that is open takes the new app in.
+        let Some(_only) = win::wait::OnlyOne::new(&format!(r"Local\{}-small", engine::NAME)) else { return };
+        let (lefts, wanted) = if task == "--review" {
+            let lefts: Vec<engine::Left> = files.iter().flat_map(|f| work.of_file(f)).filter(|l| l.count() > 0).collect();
+            (lefts, None)
+        } else {
+            let (lefts, wanted) = work.take_later();
+            (lefts, Some(wanted))
+        };
+        if lefts.is_empty() {
+            return;
+        }
+        if wanted.is_none() && !small::ask_first(&work.shelf.settings(), &lefts) {
+            return;
+        }
+        if wanted.is_some() || work.shelf.settings().asks_in_window {
+            return run_small(work, lefts, wanted);
+        }
+        // The notification was answered with "Review".
+        return run_large(engine::Work::new(), files);
+    }
+    run_large(work, files);
+}
+
+#[cfg(not(feature = "show"))]
+fn run_small(work: std::sync::Arc<engine::Work>, lefts: Vec<engine::Left>, wanted: Option<Vec<(usize, Vec<rules::Item>)>>) {
+    gpui_platform::application().run(|cx: &mut App| {
+        gpui_winui::init(cx);
+        let small = cx.new(|cx| {
+            let mut small = Small::default();
+            match wanted {
+                None => small.ask(work, lefts, cx),
+                Some(wanted) => small.go_on(work, lefts, wanted, cx),
+            }
+            small.use_theme(cx);
+            small
+        });
+        open_small(cx, small).detach();
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+    });
+}
+
+#[cfg(not(feature = "show"))]
+fn run_large(work: Option<engine::Work>, files: Vec<std::path::PathBuf>) {
+    // A second window would only show the same.
+    let Some(first) = engine::once::first(work.as_ref().map(|w| &w.shelf), &files) else { return };
+    gpui_platform::application().run(|cx: &mut App| {
+        gpui_winui::init(cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        open_large(cx, move |root, shell, cx| {
+            shell.update(cx, |shell, cx| shell.begin(work, cx));
+            let _ = root.update(cx, |_, window, cx| shell.update(cx, |shell, cx| shell.watch_window(window, cx)));
+            shell.update(cx, |shell, cx| shell.show_files(files, cx));
+            let (send, calls) = async_channel::unbounded();
+            std::thread::spawn(move || while send.send_blocking(first.wait()).is_ok() {});
+            cx.spawn(async move |cx| {
+                while let Ok(files) = calls.recv().await {
+                    let _ = root.update(cx, |_, window, cx| {
+                        place::to_front(window);
+                        shell.update(cx, |shell, cx| shell.show_files(files, cx));
+                    });
+                }
+            })
+            .detach();
+        });
+    });
 }

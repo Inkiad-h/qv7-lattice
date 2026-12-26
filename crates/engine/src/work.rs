@@ -2,15 +2,16 @@
 //! takes its time, so the window calls it from a thread of its own.
 use crate::admin::{Admin, Reply, Request, pc_for};
 use crate::details::{self, Switch};
-use crate::keep::{Fate, Past, Shelf, too_old};
+use crate::keep::{Fate, Later, Past, Shelf, too_old};
 use crate::list::{Again, Listed};
 use crate::review::Section;
 use crate::run::{self, End};
 use crate::when::Day;
-use crate::{measure, when};
+use crate::{measure, watching, when};
 use catcher::{Remains, Store};
 use remove::{Home, Options, Outcome, Problem, Scope};
 use rules::Item;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -40,7 +41,11 @@ impl Left {
         self.section.offered().map(|l| l.bytes).sum()
     }
 
-    fn id(&self) -> &str {
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    pub fn id(&self) -> &str {
         &self.remains.known.installed.app.id
     }
 }
@@ -307,6 +312,49 @@ impl Work {
             }
         }
         (removed, gone)
+    }
+
+    /// The leftovers of several apps, one after the other. `tell` hears how many items
+    /// are done.
+    pub fn remove_many(&self, lefts: &[Left], wanted: Vec<(usize, Vec<Item>)>, again: &HashMap<String, Again>, stop: &AtomicBool, tell: &dyn Fn(usize)) -> Vec<(usize, Removed)> {
+        let mut out = Vec::new();
+        let mut before = 0;
+        for (i, items) in wanted {
+            if stop.load(Ordering::Relaxed) {
+                out.push((i, Removed { wanted: items.len(), rest: items, ..Default::default() }));
+                continue;
+            }
+            let left = &lefts[i];
+            let removed = self.remove(left, &items, again.get(left.id()).cloned(), &mut |n| {
+                tell(before + n);
+                !stop.load(Ordering::Relaxed)
+            });
+            before += items.len();
+            tell(before);
+            out.push((i, removed));
+        }
+        // The user has given permission just now, or nothing needed it.
+        self.tidy();
+        out
+    }
+
+    /// Removes these after the next restart, when no program uses them.
+    pub fn remove_later(&self, lefts: &[Left], rest: &[(usize, Vec<Item>)]) -> Result<(), Problem> {
+        let one = |(i, items): &(usize, Vec<Item>)| Later { review: lefts[*i].file.clone(), app_id: lefts[*i].id().into(), items: items.clone() };
+        self.shelf.save_later(&rest.iter().map(one).collect::<Vec<_>>())?;
+        watching::after_restart("--after-restart")
+    }
+
+    /// What was put off until after the restart. It was only asked for once.
+    pub fn take_later(&self) -> (Vec<Left>, Vec<(usize, Vec<Item>)>) {
+        let (mut lefts, mut wanted) = (Vec::new(), Vec::new());
+        for later in self.shelf.take_later() {
+            if let Some(left) = self.of_file(&later.review).into_iter().find(|l| l.id() == later.app_id) {
+                wanted.push((lefts.len(), later.items));
+                lefts.push(left);
+            }
+        }
+        (lefts, wanted)
     }
 
     /// The user keeps everything. It will not be asked about again.

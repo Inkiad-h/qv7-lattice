@@ -59,6 +59,9 @@ fn plant(path: &Path) -> PathBuf {
 #[ignore]
 fn the_whole_way() {
     assert!(is_throw_away_machine(), "this would install and remove apps");
+    // The helper is looked for beside this program.
+    let helper = std::env::var("OCD_ADMIN").unwrap();
+    std::fs::copy(helper, std::env::current_exe().unwrap().with_file_name(engine::admin::HELPER)).unwrap();
     APPS.iter().for_each(|id| install(id));
     let start = Instant::now();
     let list = List::read();

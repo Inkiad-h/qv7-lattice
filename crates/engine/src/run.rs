@@ -16,8 +16,8 @@ use windows::core::HSTRING;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject};
-use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENREADER, SW_SHOWNORMAL, SystemParametersInfoW};
 
 /// How an uninstall ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,6 +292,22 @@ pub fn install(again: &Again) -> Result<(), String> {
             Err(last.map_or_else(|| "Winget could not install it.".into(), |l| format!("Winget could not install it. {l}")))
         }
     }
+}
+
+/// False while a game, a film or a talk fills the screen.
+pub fn may_appear() -> bool {
+    let mut state = 0;
+    // SAFETY: writes one number.
+    let is_known = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
+    !is_known || !matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+/// True when a screen reader is on. Then nothing closes by itself.
+pub fn is_read_aloud() -> bool {
+    let mut is_on = 0i32;
+    // SAFETY: the number has the size that this question asks for.
+    let is_known = unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&raw mut is_on).cast(), 0) } != 0;
+    is_known && is_on != 0
 }
 
 /// Restarts the PC, after the programs were asked to close.

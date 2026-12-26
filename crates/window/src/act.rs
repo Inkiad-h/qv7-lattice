@@ -1,5 +1,5 @@
 //! What happens when the user presses something.
-use crate::jobs::Tell;
+use crate::jobs::{Tell, Works};
 use crate::look::Logo;
 use crate::shell::Shell;
 use crate::state::*;
@@ -77,6 +77,12 @@ fn read_sizes(apps: &[Listed], work: &Work, tell: Tell<HashMap<String, u64>>) {
     work.shelf.save_sizes(&known);
 }
 
+impl Works for Shell {
+    fn engine(&self) -> Option<Arc<Work>> {
+        self.work.clone()
+    }
+}
+
 impl Shell {
     /// The first thing after the window has opened.
     pub fn begin(&mut self, work: Option<Work>, cx: &mut Context<Self>) {
@@ -100,6 +106,39 @@ impl Shell {
                 work.catch_up();
             },
             |this, (), cx| this.read_kept(cx),
+        );
+    }
+
+    /// What another program of ours has found shows up when the user comes back.
+    pub fn watch_window(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.read_kept(cx);
+            }
+        })
+        .detach();
+    }
+
+    /// Opens the review of these files, as the small window asks for.
+    pub fn show_files(&mut self, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if files.is_empty() {
+            return;
+        }
+        self.work(
+            cx,
+            move |work| files.iter().flat_map(|f| work.of_file(f)).filter(|l| l.count() > 0).collect::<Vec<Left>>(),
+            |this, lefts, cx| {
+                // Something that is going on is more important.
+                let is_busy = this.flow.as_ref().is_some_and(|f| !matches!(f.stage, Stage::Review | Stage::Done { .. } | Stage::NothingLeft));
+                if is_busy {
+                    return;
+                }
+                if this.route == Route::Flow {
+                    this.leave_flow(cx);
+                }
+                this.go(Route::Leftovers, cx);
+                this.review_of(lefts, cx);
+            },
         );
     }
 
@@ -505,27 +544,7 @@ impl Shell {
         cx.notify();
         self.work_on(
             cx,
-            move |work, tell| {
-                let mut out: Vec<(usize, Removed)> = Vec::new();
-                let mut before = 0;
-                for (i, items) in wanted {
-                    if stop.load(Ordering::Relaxed) {
-                        out.push((i, Removed { wanted: items.len(), rest: items, ..Default::default() }));
-                        continue;
-                    }
-                    let left = &lefts[i];
-                    let removed = work.remove(left, &items, again.get(&left.section.id).cloned(), &mut |n| {
-                        tell(before + n);
-                        !stop.load(Ordering::Relaxed)
-                    });
-                    before += items.len();
-                    tell(before);
-                    out.push((i, removed));
-                }
-                // The user has given permission just now, or nothing needed it.
-                work.tidy();
-                out
-            },
+            move |work, tell| work.remove_many(&lefts, wanted, &again, &stop, &|n| tell(n)),
             move |this, done, cx| this.at(number, Stage::Removing { done, of }, cx),
             move |this, out, cx| this.removed(number, out, cx),
         );
@@ -615,7 +634,21 @@ impl Shell {
         self.work(cx, move |work| work.look_without_uninstaller(&app), move |this, ended, cx| this.ended(number, ended, cx));
     }
 
-    pub fn remove_at_restart(&mut self, _cx: &mut Context<Self>) {}
+    pub fn remove_at_restart(&mut self, cx: &mut Context<Self>) {
+        let Some(flow) = &self.flow else { return };
+        let (lefts, rest) = (flow.lefts.clone(), flow.rest.clone());
+        self.work(
+            cx,
+            move |work| work.remove_later(&lefts, &rest),
+            |this, result, cx| match result {
+                Ok(()) => {
+                    this.close_ending(cx);
+                    this.tell(true, "They go after the next restart", "OCD removes them when you sign in again. You can undo that too.", cx);
+                }
+                Err(problem) => this.tell(false, "This could not be noted", problem.sentence(), cx),
+            },
+        );
+    }
 
     pub fn restart_now(&mut self, cx: &mut Context<Self>) {
         self.work(

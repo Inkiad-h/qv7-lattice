@@ -16,6 +16,7 @@ show = []
 
 [dependencies]
 engine.workspace = true
+win.workspace = true
 rules.workspace = true
 # These four belong together. Another version of one needs another version of all.
 gpui = { package = "gpui-pre", version = "=0.3.16" }

@@ -2,6 +2,7 @@
 //! All of it is in OCD's own folder of this user.
 use crate::list::Again;
 use crate::when::Day;
+use rules::Item;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -85,6 +86,14 @@ pub struct Measured {
     pub bytes: u64,
 }
 
+/// Leftovers of one app that are removed after the next restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Later {
+    pub review: PathBuf,
+    pub app_id: String,
+    pub items: Vec<Item>,
+}
+
 /// OCD's folder of this user.
 #[derive(Clone, Debug)]
 pub struct Shelf {
@@ -149,6 +158,17 @@ impl Shelf {
         all.sort_by_key(|p| std::cmp::Reverse(p.number));
         self.save("history.json", &all)?;
         Ok(all)
+    }
+
+    pub fn save_later(&self, later: &[Later]) -> io::Result<()> {
+        self.save("restart.json", later)
+    }
+
+    /// Takes the list away, so that it is tried only once.
+    pub fn take_later(&self) -> Vec<Later> {
+        let later = self.read("restart.json").unwrap_or_default();
+        _ = std::fs::remove_file(self.folder.join("restart.json"));
+        later
     }
 
     pub fn sizes(&self) -> HashMap<String, Measured> {

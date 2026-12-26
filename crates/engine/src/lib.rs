@@ -8,6 +8,8 @@ pub mod keep;
 pub mod list;
 mod losses;
 pub mod measure;
+pub mod notify;
+pub mod once;
 mod packages;
 pub mod picture;
 pub mod review;

@@ -5964,6 +5964,7 @@ dependencies = [
  "image",
  "raw-window-handle",
  "rules",
+ "win",
  "windows-sys 0.61.2",
 ]
 

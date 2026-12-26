@@ -2,6 +2,7 @@
 //! can be compared with the drawings. The numbers are those of the drawings.
 use crate::look::Logo;
 use crate::shell::Shell;
+use crate::small::{Page, Small};
 use crate::state::*;
 use engine::details::{Start, Switch};
 use engine::review::Sign;
@@ -314,4 +315,24 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
         _ => {}
     }
     cx.notify();
+}
+
+/// The small windows, and whether they are dark.
+pub const SMALL_SCREENS: &[(&str, bool)] =
+    &[("40-ask", false), ("40-ask-dark", true), ("41-small-removing", false), ("42-small-done", false), ("43-small-stayed", false), ("44-small-several", false)];
+
+pub fn show_small(name: &str, small: &mut Small) {
+    let until = day(2027, 1, 26);
+    small.sections = vec![nimbus()];
+    small.logos = APPS.iter().map(|a| (a.0.to_string(), drawn(a.6))).collect();
+    small.page = Some(match &name[..2] {
+        "41" => Page::Removing { done: 18, of: 31 },
+        "42" => Page::Done { items: 31, bytes: mb(226.8), until },
+        "43" => Page::SomeStayed { gone: 29, of: 31, bytes: mb(224.9), why: "A running program uses the other 2.".into() },
+        _ => Page::Ask,
+    });
+    if name.starts_with("44") {
+        small.sections = three();
+    }
+    small.choice = Choice::suggested(&small.sections, false);
 }

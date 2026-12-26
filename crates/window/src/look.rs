@@ -156,15 +156,6 @@ impl Logo {
 }
 
 impl Mood {
-    pub fn color(self, cx: &App) -> Hsla {
-        match self {
-            Mood::Good => color(keys::SYSTEM_FILL_COLOR_SUCCESS_BRUSH, cx),
-            Mood::Careful => color(keys::SYSTEM_FILL_COLOR_CAUTION_BRUSH, cx),
-            Mood::Bad => color(keys::SYSTEM_FILL_COLOR_CRITICAL_BRUSH, cx),
-            Mood::Plain => quiet(cx),
-        }
-    }
-
     pub fn glyph(self) -> Glyph {
         match self {
             Mood::Good => glyphs::COMPLETED_SOLID,

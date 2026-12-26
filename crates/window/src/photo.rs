@@ -1,22 +1,16 @@
 //! Takes a picture of our own window, for GitHub.
-use crate::sample::{self, SCREENS};
+use crate::sample::{self, SCREENS, SMALL_SCREENS};
+use crate::small::Small;
+use crate::{open_small, place};
 use crate::shell::Shell;
 use crate::state::Theme;
-use gpui::{App, Entity, WindowHandle, px, size};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use gpui::{App, AppContext, Entity, WindowHandle, px, size};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::Xps::PrintWindow;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
-
-pub fn hwnd(window: &gpui::Window) -> Option<HWND> {
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
-        _ => None,
-    }
-}
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT, SetCursorPos};
 
 /// The window as Windows shows it, in red, green, blue and alpha.
 fn take(window: HWND) -> Option<image::RgbaImage> {
@@ -52,6 +46,9 @@ pub fn run(root: WindowHandle<gpui_winui::Root>, shell: Entity<Shell>, folder: P
     cx.spawn(async move |cx| {
         let _ = std::fs::create_dir_all(&folder);
         let mut failed = 0;
+        // Whatever lies under the pointer would look different.
+        // SAFETY: only moves the pointer.
+        unsafe { SetCursorPos(0, 0) };
         for (name, (width, height), is_dark) in SCREENS {
             if !only.is_empty() && !only.iter().any(|o| name.starts_with(o.as_str())) {
                 continue;
@@ -66,11 +63,33 @@ pub fn run(root: WindowHandle<gpui_winui::Root>, shell: Entity<Shell>, folder: P
             });
             // Long enough for everything that moves to arrive.
             cx.background_executor().timer(Duration::from_millis(900)).await;
-            let picture = root.update(cx, |_, window, _| hwnd(window).and_then(take)).ok().flatten();
+            let picture = root.update(cx, |_, window, _| place::hwnd(window).and_then(take)).ok().flatten();
             let path: &Path = &folder.join(format!("{name}.png"));
             let is_ok = picture.is_some_and(|p| p.save(path).is_ok());
             println!("{name}: {}", if is_ok { "ok" } else { "no picture" });
             failed += i32::from(!is_ok);
+        }
+        for (name, is_dark) in SMALL_SCREENS {
+            if !only.is_empty() && !only.iter().any(|o| name.starts_with(o.as_str())) {
+                continue;
+            }
+            let opened = cx.update(|cx| {
+                let small = cx.new(|cx| {
+                    let mut small = Small::default();
+                    sample::show_small(name, &mut small);
+                    small.settings.theme = if *is_dark { Theme::Dark } else { Theme::Light };
+                    small.use_theme(cx);
+                    small
+                });
+                open_small(cx, small)
+            });
+            let Ok(window) = opened.await else { continue };
+            cx.background_executor().timer(Duration::from_millis(1200)).await;
+            let picture = window.update(cx, |_, window, _| place::hwnd(window).and_then(take)).ok().flatten();
+            let is_ok = picture.is_some_and(|p| p.save(folder.join(format!("{name}.png"))).is_ok());
+            println!("{name}: {}", if is_ok { "ok" } else { "no picture" });
+            failed += i32::from(!is_ok);
+            let _ = window.update(cx, |_, window, _| window.remove_window());
         }
         std::process::exit(failed.min(1));
     })
