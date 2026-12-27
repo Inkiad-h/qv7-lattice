@@ -13,7 +13,6 @@ use gpui_winui::theme::keys;
 use gpui_winui::{Button, CheckBox, HyperlinkButton, ProgressBar, RequestedTheme, TitleBar, ToggleState, set_requested_theme};
 use rules::Item;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -50,7 +49,8 @@ pub struct Small {
     rest: Vec<(usize, Vec<Item>)>,
     undo: Vec<u64>,
     stop: Arc<AtomicBool>,
-    is_hovered: bool,
+    /// How often a key was pressed.
+    keys: u32,
     height: Pixels,
     clock: Option<Task<()>>,
 }
@@ -177,11 +177,13 @@ impl Small {
             return;
         }
         self.clock = Some(cx.spawn(async move |this, cx| {
-            let mut left = GOODBYE;
+            let (mut left, mut known) = (GOODBYE, 0);
             while left > 0 {
                 cx.background_executor().timer(SECOND).await;
-                let Ok(is_hovered) = this.update(cx, |this, _| this.is_hovered) else { return };
-                if !is_hovered {
+                let Ok(keys) = this.update(cx, |this, _| this.keys) else { return };
+                if keys != known {
+                    (left, known) = (GOODBYE, keys);
+                } else if !run::is_pointed_at() {
                     left -= 1;
                 }
             }
@@ -413,13 +415,13 @@ impl Render for Small {
                 })
             },
         );
-        let hovered = Rc::new(cx.entity());
+        let this = cx.entity();
         div().size_full().child(
             div()
                 .id("small")
                 .relative()
                 .w_full()
-                .on_hover(move |is_hovered, _, cx| hovered.update(cx, |this, _| this.is_hovered = *is_hovered))
+                .capture_key_down(move |_, _, cx| this.update(cx, |this, _| this.keys += 1))
                 .child(TitleBar::new("small-title").window_title_bar(true).title(engine::NAME).icon(badge::badge(16.)))
                 .child(div().px(px(24.)).pt(px(12.)).pb(px(24.)).child(content))
                 .child(Self::buttons(buttons, cx))

@@ -2,10 +2,11 @@
 //! so what comes back from it is read as if a stranger had written it.
 use crate::app::Origin;
 use crate::list::{Again, Listed};
+use crate::updates;
 use crate::when::{self, Day};
 use rules::Hive;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use win::{Key, Source};
@@ -112,14 +113,16 @@ fn tidy(text: &str) -> String {
 }
 
 impl Planned {
-    fn of(app: &Listed) -> Planned {
+    fn of(app: &Listed, names: &HashMap<String, String>) -> Planned {
         let page = || {
             let Source::Desktop { key, .. } = &app.installed.source else { return None };
             let entry = Key::open(key).ok()?;
             ["URLInfoAbout", "HelpLink"].iter().filter_map(|n| entry.text("", n)).map(|p| p.trim().to_string()).find(|p| is_page(p))
         };
-        let website = if app.again.is_none() { page() } else { None };
-        Planned { name: app.app.name.clone(), maker: app.app.maker.clone(), origin: app.app.origin, again: app.again.clone(), website }
+        // Many apps from a website are in winget too.
+        let again = app.again.clone().or_else(|| names.get(&app.app.id).cloned().map(Again::Winget));
+        let website = if again.is_none() { page() } else { None };
+        Planned { name: app.app.name.clone(), maker: app.app.maker.clone(), origin: app.app.origin, again, website }
     }
 
     /// What is left of it when nothing in it is believed.
@@ -147,7 +150,8 @@ pub fn usual_folder() -> std::path::PathBuf {
 /// Writes the apps that somebody has chosen, not those that came with the PC. Tells how
 /// many there are.
 pub fn save(file: &Path, all: &[Listed]) -> Result<usize, String> {
-    let mut apps: Vec<Planned> = all.iter().filter(|l| l.app.origin != Origin::Preinstalled).map(Planned::of).collect();
+    let names = updates::winget_names(all);
+    let mut apps: Vec<Planned> = all.iter().filter(|l| l.app.origin != Origin::Preinstalled).map(|l| Planned::of(l, &names)).collect();
     apps.sort_by_key(|a| a.name.to_lowercase());
     let count = apps.len();
     let list = File { format: FORMAT.into(), version: VERSION, made: when::now(), apps };

@@ -6,7 +6,7 @@ use crate::keep::Shelf;
 use crate::list::Listed;
 use crate::when;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use win::Source;
 use winget::{Newer, Winget};
@@ -63,8 +63,19 @@ fn is_ours(app: &Listed) -> bool {
     matches!(app.installed.source, Source::Desktop { .. }) && !matches!(app.app.origin, Origin::Store | Origin::Steam | Origin::Epic)
 }
 
+fn key_of(app: &Listed) -> String {
+    if let Source::Desktop { key, .. } = &app.installed.source { key.name().to_lowercase() } else { String::new() }
+}
+
+/// What winget calls the installed apps, by their id in our list. Empty when winget
+/// does not answer. Nothing about the PC is sent for this.
+pub(crate) fn winget_names(all: &[Listed]) -> HashMap<String, String> {
+    let known = Winget::open().and_then(|w| w.known()).unwrap_or_default();
+    let named = |app: &Listed| known.iter().find(|(_, keys)| keys.contains(&key_of(app))).map(|(name, _)| (app.app.id.clone(), name.clone()));
+    all.iter().filter(|l| is_ours(l)).filter_map(named).collect()
+}
+
 fn matched(newer: Vec<Newer>, all: &[Listed]) -> Vec<Update> {
-    let key_of = |app: &Listed| if let Source::Desktop { key, .. } = &app.installed.source { key.name().to_lowercase() } else { String::new() };
     let mut out: Vec<Update> = Vec::new();
     for one in newer {
         let Some(app) = all.iter().find(|l| is_ours(l) && one.keys.contains(&key_of(l))) else { continue };

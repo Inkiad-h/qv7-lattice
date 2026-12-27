@@ -35,9 +35,17 @@ try {
     Snap "6-uninstalling"
     if (Find-It $W "still installed" 0) { throw "it did not wait for the uninstaller" }
     # Its own uninstaller asks its own questions.
+    foreach ($w in $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
+        try { Say "window '$($w.Current.Name)' of $((Get-Process -Id $w.Current.ProcessId).Name)" } catch { }
+    }
     foreach ($n in 1..12) {
         $asks = $null
-        foreach ($p in "Un", "Un_A", "Au_", "uninstall") { if (-not $asks) { $asks = Find-It $p "^&?(Uninstall|Next.*|Yes|Finish|Close|OK)$" 0 "Button" } }
+        $own = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match "^Notepad\+\+.*Uninstall" } | Select-Object -First 1
+        if ($own) {
+            $all = $own.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+            if ($n -eq 1) { foreach ($e in $all) { Say "  $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'" } }
+            $asks = $all | Where-Object { $_.Current.Name -match "^&?(Uninstall|Next.*|Yes|Finish|Close|OK)$" -and $_.Current.ClassName -eq "Button" } | Select-Object -First 1
+        }
         if ($asks -and $asks.Current.IsEnabled) {
             $r = $asks.Current.BoundingRectangle
             [Win.Api]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null

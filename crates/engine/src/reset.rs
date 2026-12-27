@@ -7,6 +7,7 @@ use crate::when::Day;
 use crate::work::Removed;
 use remove::{Problem, Scope};
 use rules::{Item, Kind, WinPath};
+use std::time::Instant;
 use win::wait::OnlyOne;
 use win::{Found, Key, Known, Pc, Source};
 
@@ -54,6 +55,7 @@ impl Work {
         }
         // The catcher must not take this for an uninstall.
         let _busy = OnlyOne::new(&catcher::busy());
+        let at = Instant::now();
         let pc = Pc::read();
         let Some(mut known) = crate::details::known_of(&pc, &app.app.id).cloned() else { return Err(format!("{name} is not installed any more.")) };
         self.fill(&mut known);
@@ -65,7 +67,7 @@ impl Work {
         if wanted.is_empty() {
             return Err(format!("{name} keeps nothing that OCD can move away."));
         }
-        drop(pc);
+        self.look_with(at, pc);
         let size = |item: &Item| found.iter().find(|f| f.item == *item).map_or(0, |f| f.size.bytes);
         let removed = self.move_away(&known, &wanted, again, &size);
         self.read_anew();

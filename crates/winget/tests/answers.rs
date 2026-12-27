@@ -27,6 +27,7 @@ fn it_answers() {
             let newer = winget.newer(&|| true);
             println!("{} ms: {} newer", start.elapsed().as_millis(), newer.as_ref().map_or(0, Vec::len));
             println!("{newer:#?}");
+            println!("known: {:?}", winget.known().map(|k| k.into_iter().map(|(name, _)| name).collect::<Vec<_>>()));
             println!("{:?}", winget.news("Microsoft.PowerShell"));
             println!("{:?}", winget.install(winget::Wanted::Package("There.IsNoSuchApp"), &AtomicBool::new(false), &|_| {}));
             println!("{:?}", winget.install(winget::Wanted::Family("There.IsNoSuchApp_8wekyb3d8bbwe"), &AtomicBool::new(false), &|_| {}));

@@ -167,6 +167,18 @@ impl Winget {
         Ok((0..count).filter_map(|i| matches.GetAt(i).and_then(|m| m.CatalogPackage()).ok()).collect())
     }
 
+    /// Installed apps that winget could install: its name for each, and their keys. The
+    /// comparison happens on this PC.
+    pub fn known(&self) -> Result<Vec<(String, Vec<String>)>, String> {
+        let catalog = self.catalog(PredefinedPackageCatalog::OpenWindowsCatalog, CompositeSearchBehavior::LocalCatalogs)?;
+        let read = |package: CatalogPackage| -> windows_core::Result<(String, Vec<String>)> {
+            // Without a version there, it is only here.
+            package.DefaultInstallVersion()?;
+            Ok((package.Id()?.to_string(), keys_of(&package.InstalledVersion()?)?))
+        };
+        Ok(Self::find(&catalog, None)?.into_iter().filter_map(|p| read(p).ok()).collect())
+    }
+
     /// Installed apps that have a newer version. `go_on` can end it.
     pub fn newer(&self, go_on: &dyn Fn() -> bool) -> Result<Vec<Newer>, String> {
         let catalog = self.catalog(PredefinedPackageCatalog::OpenWindowsCatalog, CompositeSearchBehavior::LocalCatalogs)?;
@@ -220,12 +232,17 @@ impl Winget {
     }
 }
 
-fn newer_of(package: &CatalogPackage) -> windows_core::Result<Newer> {
-    let (here, there) = (package.InstalledVersion()?, package.DefaultInstallVersion()?);
+fn keys_of(here: &PackageVersionInfo) -> windows_core::Result<Vec<String>> {
     let mut keys = Vec::new();
     for list in [here.ProductCodes(), here.PackageFamilyNames()].into_iter().flatten() {
         keys.extend((0..list.Size()?).filter_map(|i| list.GetAt(i).ok()).map(|k| k.to_string().to_lowercase()));
     }
+    Ok(keys)
+}
+
+fn newer_of(package: &CatalogPackage) -> windows_core::Result<Newer> {
+    let (here, there) = (package.InstalledVersion()?, package.DefaultInstallVersion()?);
+    let keys = keys_of(&here)?;
     Ok(Newer { package: package.Id()?.to_string(), name: package.Name()?.to_string(), from: here.Version()?.to_string(), to: there.Version()?.to_string(), keys })
 }
 

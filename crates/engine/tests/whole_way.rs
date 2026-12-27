@@ -335,6 +335,7 @@ fn newer_and_like_new() {
     let count = engine::carry::save(&file, &List::read().apps).unwrap();
     let back = engine::carry::read(&file, &[]).unwrap();
     println!("{count} apps in {:?}, {} easy, {} not", file.file_name(), back.easy.len(), back.yourself.len());
+    back.easy.iter().for_each(|a| println!("  {}: {:?}{}", a.name, a.again, a.odd_package().map_or("", |_| " ODD")));
     back.yourself.iter().for_each(|a| println!("  {}: {:?}", a.name, a.website));
     let same = engine::carry::read(&file, &List::read().apps).unwrap();
     assert!(same.here == same.all && same.easy.is_empty(), "all of them are here: {same:?}");
@@ -350,6 +351,7 @@ fn newer_and_like_new() {
 #[test]
 #[ignore]
 fn several_apps() {
+    bring_description();
     assert!(is_throw_away_machine(), "this installs and uninstalls apps");
     const SEVERAL: [(&str, &str); 9] = [
         ("Notepad++.Notepad++", "Notepad++"),

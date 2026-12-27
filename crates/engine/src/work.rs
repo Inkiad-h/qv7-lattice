@@ -371,6 +371,11 @@ impl Work {
         self.home.scope_of(item, &self.folders)
     }
 
+    /// For a removal that comes at once.
+    pub(crate) fn look_with(&self, at: Instant, pc: Pc) {
+        lock(&self.look).begin(at, pc);
+    }
+
     pub(crate) fn fill(&self, known: &mut Known) {
         self.store.fill(known);
     }

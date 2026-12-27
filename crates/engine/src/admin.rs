@@ -248,11 +248,16 @@ impl Look {
     /// `is_installed` means that the app could not be uninstalled. Then the PC is given
     /// as if it were gone.
     pub(crate) fn take(&mut self, known: &Known, is_installed: bool) -> Seen {
-        let kept = self.0.take().filter(|s| s.at.elapsed() < FRESH && !is_installed);
+        let kept = self.0.take().filter(|s| s.at.elapsed() < FRESH && s.is_pretended == is_installed && !s.pc.is_installed(&known.installed.app.id));
         kept.unwrap_or_else(|| {
             let (at, pc) = (Instant::now(), Pc::read());
             Seen { at, pc: if is_installed { pc.without(&known.installed.app.id) } else { pc }, is_pretended: is_installed }
         })
+    }
+
+    /// Whoever has just looked, with this app as if it were gone, need not do it twice.
+    pub(crate) fn begin(&mut self, at: Instant, pc: Pc) {
+        self.0 = Some(Seen { at, pc, is_pretended: true });
     }
 
     /// Only for another app that comes right after this one.

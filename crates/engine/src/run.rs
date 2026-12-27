@@ -12,11 +12,11 @@ use win::{Folders, Installed, Key, Source, processes};
 use winget::{Ended, Step, Wanted, Winget};
 use windows::Management::Deployment::PackageManager;
 use windows::core::HSTRING;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError, HANDLE, POINT, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENREADER, SW_SHOWNORMAL, SystemParametersInfoW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowThreadProcessId, SPI_GETSCREENREADER, SW_SHOWNORMAL, SystemParametersInfoW, WindowFromPoint};
 
 /// How an uninstall ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,6 +322,16 @@ pub fn may_appear() -> bool {
     // SAFETY: writes one number.
     let is_known = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
     !is_known || !matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+/// True while the pointer is on a window of this program. A window is not told when
+/// the pointer jumps out of it, so this asks Windows.
+pub fn is_pointed_at() -> bool {
+    let (mut at, mut owner) = (POINT { x: 0, y: 0 }, 0);
+    // SAFETY: plain questions. A window that is gone has no owner.
+    unsafe {
+        GetCursorPos(&mut at) != 0 && GetWindowThreadProcessId(WindowFromPoint(at), &mut owner) != 0 && owner == std::process::id()
+    }
 }
 
 /// True when a screen reader is on. Then nothing closes by itself.
