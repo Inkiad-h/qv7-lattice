@@ -84,15 +84,8 @@ pub fn names_of(app: &App) -> (Vec<String>, Vec<String>) {
             let stem = program.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let (product, company) = crate::version::names(&program);
             // Apps bring programs of others too, such as ffmpeg.
-            // "Foo 4" belongs to "Foo Studio 4".
-            let begins = |name: &str| {
-                let plain = letters(&rules::name_without_version(name));
-                plain.chars().count() >= 5 && !is_general(&plain) && app_letters.starts_with(&plain)
-            };
-            let fits = |name: &str| !is_general(name) && (app_letters.contains(&letters(name)) || begins(name));
-            // `foo4.exe` in the folder of "Foo Studio 4" is its program.
-            let is_main = begins(stem.trim_end_matches(|c: char| c.is_ascii_digit())) && !makers.iter().any(|m| same_name(m, &stem));
-            if !fits(&product) && !same_name(&stem, &app.name) && !is_main {
+            let fits = |name: &str| !is_general(name) && app_letters.contains(&letters(name));
+            if !fits(&product) && !same_name(&stem, &app.name) {
                 continue;
             }
             add(&mut makers, &company);
