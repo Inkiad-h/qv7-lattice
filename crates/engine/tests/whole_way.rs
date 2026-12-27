@@ -360,11 +360,11 @@ fn several_apps() {
         ("WinMerge.WinMerge", "WinMerge"),
         ("WinSCP.WinSCP", "WinSCP"),
         ("SumatraPDF.SumatraPDF", "SumatraPDF"),
-        ("voidtools.Everything", "Everything"),
+        ("Greenshot.Greenshot", "Greenshot"),
         ("AntibodySoftware.WizTree", "WizTree"),
         ("VideoLAN.VLC", "VLC"),
         ("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo"),
-        ("Audacity.Audacity", "Audacity"),
+        ("qBittorrent.qBittorrent", "qBittorrent"),
     ];
     bring_helper();
     let mut work = Work::new().expect("a user");
@@ -382,7 +382,8 @@ fn several_apps() {
         planted.extend([plant(&shared.join(name)), plant(&own.join(name))]);
         run_program(&["taskkill", "/f", "/im", &format!("{name}.exe")]);
         let of = |sign: &str| matches!(&app.installed.source, Source::Desktop { uninstall, .. } if uninstall.to_lowercase().contains(sign));
-        let words = if of("unins0") { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else if of("msiexec") { "/qn /norestart" } else { "/S" };
+        // Windows Installer always shows its own window, so none of these comes with it.
+        let words = if of("unins0") { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else { "/S" };
         println!("{name}");
         match uninstall(&work, &quiet(app, words)) {
             Ended::Left(left) => lefts.push(*left),
@@ -398,6 +399,16 @@ fn several_apps() {
     for (i, one) in &out {
         println!("  {}: {} of {} gone, {} refused, {:?}", lefts[*i].section.app, one.gone, one.wanted, one.refused, one.stayed);
         assert_eq!(one.refused, 0);
+        if !one.stayed.is_empty() {
+            let (pc, known) = (win::Pc::read(), &lefts[*i].remains.known);
+            let now = pc.check(known, &|| false);
+            for (item, _) in &one.stayed {
+                println!("    {item}: there {:?}, deleted at the next start {:?}", item.path().map(|p| Path::new(p.as_str()).exists()), item.path().map(|p| pc.going_away.contains(p)));
+                println!("      signs {:?}", known.claims.iter().filter(|c| c.item == *item).map(|c| c.evidence).collect::<Vec<_>>());
+                println!("      now {:?}", now.iter().find(|f| f.item == *item).map(|f| &f.verdict));
+            }
+            println!("    all that is deleted at the next start: {:?}", pc.going_away);
+        }
     }
     planted.iter().for_each(|p| println!("  {}: {}", p.display(), if p.exists() { "STILL THERE" } else { "gone" }));
     let numbers: Vec<u64> = out.iter().filter_map(|(_, one)| one.number).collect();
