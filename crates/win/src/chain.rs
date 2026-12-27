@@ -4,7 +4,7 @@
 use crate::corners::USAGE_COUNT;
 use crate::folders::{Folders, full_path};
 use crate::naming::{self, begins_with, made_at};
-use crate::pc::{Known, Pc, list_folders, list_keys};
+use crate::pc::{Known, Pc, list_keys};
 use crate::reg::{Key, Problem};
 use crate::registrations::{BROWSER_FEATURES, HIVES, Registration, VIEWS, into_folder, kept_for_icon};
 use rules::{App, Claim, Evidence, Hive, Item, Kind, Places, RegPath, Strength, WinPath, same_maker, same_name, starts_with_name};
@@ -198,9 +198,8 @@ impl Pc {
         folders.dedup();
         folders.retain(|f| !is_in(&app.folders, f) && !self.world.others(app).any(|o| is_in(&o.folders, f)) && is_new(f));
         let holds_makers = |folder: &WinPath| {
-            let places = std::iter::once(folder.clone()).chain(list_folders(folder).into_iter().take(20));
-            let programs = places.flat_map(|p| naming::programs_in(p.as_str().as_ref()).take(5).collect::<Vec<_>>());
-            let mut said = programs.filter_map(|p| is_makers(&p)).peekable();
+            let programs = self.seen.sample(folder);
+            let mut said = programs.iter().filter_map(|p| is_makers(p)).peekable();
             // One program of somebody else, and the folder is not only this maker's.
             said.peek().is_some() && said.all(|is| is)
         };
@@ -249,7 +248,7 @@ impl Pc {
         let is_only_ours = |program: &&String| {
             let stem = program.rsplit_once('.').map_or("", |(stem, _)| stem);
             let mut elsewhere = folders_of_others.iter().copied().chain(&of_windows);
-            !rules::is_general(stem) && !elsewhere.any(|f| Path::new(f.as_str()).join(program).is_file())
+            !rules::is_general(stem) && !elsewhere.any(|f| self.seen.has_file(f, program))
         };
         let dumps = self.folders.local.as_ref().and_then(|l| l.join("CrashDumps"));
         let dumps: Vec<WinPath> = dumps.iter().flat_map(crate::pc::list_files).collect();
