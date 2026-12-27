@@ -21,7 +21,9 @@ try {
     Start-Process out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
     Start-Sleep 2
     Check "the catcher goes on after an update" (Get-Process ocd-catcher -ErrorAction SilentlyContinue)
-    Get-Process $W -ErrorAction SilentlyContinue | Stop-Process
+    # The window is open, and the background program notes the apps right now.
+    Start-Process "$env:ProgramFiles\OCD\ocd-window.exe"
+    Find-It $W "^Apps$" 20 | Out-Null
     Start-Process "$env:ProgramFiles\OCD\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
     Wait-Until "its uninstaller is done" 30 { -not (Get-Process _iu* -ErrorAction SilentlyContinue) }
     Start-Sleep 1

@@ -293,6 +293,11 @@ impl Pc {
         claims::mark_shared(app, claims, &self.registrations, &self.listed, &|name| self.common.get_or_init(common).contains(&name.to_lowercase()));
     }
 
+    /// Reads what only a check needs, so that the first one is quick.
+    pub fn warm(&self) {
+        self.late();
+    }
+
     pub(crate) fn late(&self) -> &Late {
         self.late.get_or_init(|| {
             std::thread::scope(|s| {

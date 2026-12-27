@@ -1,14 +1,16 @@
 //! The small window at the bottom right. It asks about the leftovers of apps that
 //! were uninstalled somewhere else, and removes them if the user wants that.
 use crate::jobs::Works;
-use crate::look::{self, Logo, body, caption, card, color, icon, logo, quiet, strong};
+use crate::look::{self, Logo, body, card, color, icon, logo, quiet};
 use crate::state::{Settings, Theme};
 use crate::{badge, place};
+use engine::review::Tick;
 use engine::work::{Removed, until};
 use engine::{Again, Choice, Day, Left, Section, Sort, Work, picture, run, words};
 use gpui::{AnyElement, App, Bounds, Context, Div, IntoElement, Pixels, Render, SharedString, Task, Window, canvas, div, prelude::*, px};
+use gpui_winui::icons::glyphs;
 use gpui_winui::theme::keys;
-use gpui_winui::{Button, HyperlinkButton, ProgressBar, RequestedTheme, TitleBar, set_requested_theme};
+use gpui_winui::{Button, CheckBox, HyperlinkButton, ProgressBar, RequestedTheme, TitleBar, ToggleState, set_requested_theme};
 use rules::Item;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -90,9 +92,11 @@ impl Small {
 
     fn take(&mut self, lefts: Vec<Left>, cx: &mut Context<Self>) {
         let ids: Vec<String> = lefts.iter().map(|l| l.section.id.clone()).collect();
+        let new: Vec<Section> = lefts.iter().map(|l| l.section.clone()).collect();
         self.lefts.extend(lefts);
-        self.sections = self.lefts.iter().map(|l| l.section.clone()).collect();
-        self.choice = Choice::suggested(&self.sections, self.keeps_settings);
+        // What the user has chosen for the others stays as it is.
+        self.choice.ticked.extend(Choice::suggested(&new, self.keeps_settings).ticked);
+        self.sections.extend(new);
         self.work(
             cx,
             move |work| ids.into_iter().filter_map(|id| Some((id.clone(), Logo::from_picture(picture::kept(&id, &work.shelf)?)?))).collect::<Vec<_>>(),
@@ -236,9 +240,29 @@ impl Small {
         Button::new(id).content(text.into()).on_click(move |_, _, cx| this.update(cx, act))
     }
 
-    /// One or two buttons that share the width.
-    fn buttons(all: Vec<Button>) -> Div {
-        div().mt(px(8.)).flex().gap(px(8.)).children(all.into_iter().map(|b| div().flex_1().min_w_0().child(b.w_full())))
+    /// One or two buttons that share the width of the strip below.
+    fn buttons(all: Vec<Button>, cx: &App) -> Div {
+        div()
+            .px(px(24.))
+            .py(px(16.))
+            .flex()
+            .gap(px(8.))
+            .bg(color(keys::LAYER_FILL_COLOR_DEFAULT_BRUSH, cx))
+            .border_t_1()
+            .border_color(color(keys::CARD_STROKE_COLOR_DEFAULT_BRUSH, cx))
+            .children(all.into_iter().map(|b| div().flex_1().min_w_0().child(b.w_full())))
+    }
+
+    /// A picture of 48 by 48, a title, and a sentence.
+    fn head(sign: Option<AnyElement>, head: impl Into<SharedString>, text: impl Into<SharedString>, cx: &App) -> Div {
+        let text = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(look::subtitle(head, cx)).child(body(text, cx).text_color(quiet(cx)));
+        div().flex().items_center().gap(px(16.)).children(sign.map(|s| div().flex_none().child(s))).child(text)
+    }
+
+    /// The logo when it is about one app.
+    fn logo(&self, cx: &App) -> Option<AnyElement> {
+        let [one] = self.sections.as_slice() else { return None };
+        Some(logo(self.logos.get(&one.id), 48., cx).into_any_element())
     }
 
     fn name(&self) -> String {
@@ -248,45 +272,67 @@ impl Small {
         }
     }
 
-    fn asking(&self, cx: &mut Context<Self>) -> Div {
+    fn asking(&self, cx: &mut Context<Self>) -> (Div, Vec<Button>) {
         let lines = || self.sections.iter().flat_map(Section::offered);
         let (count, bytes) = self.choice.total(lines());
         let all = lines().count();
         let days = self.settings.days;
+        let could_go = Choice::suggested(&self.sections, self.keeps_settings).total(lines()).0;
         let about = match count {
+            0 if could_go > 0 => "Nothing is ticked.".into(),
             0 if lines().any(|l| l.ticked) => "Only its settings and sign-ins are left, and they stay.".into(),
             0 => format!("{}. OCD is not sure about them, so please look first.", items(all)),
             _ if bytes == 0 => format!("{}. You can undo this for {days} days.", items(count)),
             _ => format!("{}, {}. You can undo this for {days} days.", items(count), words::size(bytes)),
         };
-        let head = look::subtitle(format!("{} left something behind", self.name()), cx);
-        let mut out = div().flex().flex_col().gap(px(12.));
+        let mut out = div().flex().flex_col().gap(px(16.)).child(Self::head(self.logo(cx), format!("{} left something behind", self.name()), about, cx));
         if let [one] = self.sections.as_slice() {
-            let text = div().flex_1().min_w_0().child(head).child(body(about, cx).text_color(quiet(cx)));
-            out = out.child(div().flex().items_center().gap(px(16.)).child(logo(self.logos.get(&one.id), 48., cx)).child(text));
             if one.offered().any(|l| l.sort == Sort::Settings) {
-                out = out.child(self.keep_card(one, cx));
+                out = out.child(self.keep_card(cx));
             }
         } else {
-            let row = |s: &Section| {
-                let (n, bytes) = self.choice.total(s.offered());
-                let what = if n == 0 { "Look first".into() } else { words::count_and_size(n, "leftover", bytes) };
-                div().id(SharedString::from(s.id.clone())).h(px(40.)).flex().items_center().gap(px(12.)).child(logo(self.logos.get(&s.id), 24., cx)).child(body(s.app.clone(), cx).flex_1().min_w_0().truncate()).child(caption(what, cx).flex_none())
-            };
-            let list = gpui_winui::ScrollView::new("apps").max_h(px(200.)).w_full().child(div().px(px(16.)).py(px(4.)).children(self.sections.iter().map(row)));
-            out = out.child(div().child(head).child(body(about, cx).text_color(quiet(cx)))).child(card(cx).child(list));
+            let rows: Vec<Div> = self.sections.iter().enumerate().map(|(n, s)| self.row(n, s, cx)).collect();
+            out = out.child(gpui_winui::ScrollView::new("apps").max_h(px(240.)).w_full().child(div().children(rows)));
         }
         let this = cx.entity();
         let link = HyperlinkButton::new("all").content("See all leftovers").on_click(move |_, _, cx| this.update(cx, |this, cx| this.show_all(cx)));
-        let go = match count {
-            0 => Self::act(cx, "look", "See leftovers", Self::show_all),
-            n => Self::act(cx, "remove", format!("Remove {}", words::count(n, "leftover")), Self::remove_ticked),
+        let go = if count == 0 {
+            Self::act(cx, "look", "See leftovers", Self::show_all)
+        } else {
+            let text = format!("Remove {}", words::count(count, "leftover"));
+            let go = Self::act(cx, "remove", text.clone(), Self::remove_ticked);
+            let needs_admin = lines().any(|l| self.choice.has(l) && engine::needs_admin(&l.item));
+            if needs_admin { go.content(look::icon_and_text(glyphs::SHIELD, text.clone())).accessibility_label(text) } else { go }
         };
         // Closing it means the same. They wait on their page.
-        out.child(div().flex().ml(px(-12.)).child(link)).child(Self::buttons(vec![go.accent(), Self::act(cx, "later", "Not now", |_, cx| cx.quit())]))
+        let later = Self::act(cx, "later", "Not now", |_, cx| cx.quit());
+        (out.child(div().flex().ml(px(-12.)).child(link)), vec![go.accent(), later])
     }
 
-    fn keep_card(&self, one: &Section, cx: &mut Context<Self>) -> AnyElement {
+    /// One of several apps, which can stay out of it.
+    fn row(&self, number: usize, section: &Section, cx: &mut Context<Self>) -> Div {
+        let alone = std::slice::from_ref(section);
+        let could_go = Choice::suggested(alone, self.keeps_settings);
+        let (n, bytes) = could_go.total(section.offered());
+        let what = if n == 0 { "Look first. OCD is not sure about them.".into() } else { words::count_and_size(n, "leftover", bytes) };
+        let state = self.choice.state(section.offered().filter(|l| could_go.has(l)));
+        let this = cx.entity();
+        let tick = CheckBox::new(("app", number)).checked(if state == Tick::All { ToggleState::Checked } else { ToggleState::Unchecked }).disabled(n == 0);
+        let tick = tick.accessibility_label(section.app.clone()).accessibility_description(what.clone()).on_change(move |on, _, cx| {
+            this.update(cx, |this, cx| {
+                if on == ToggleState::Checked {
+                    this.choice.ticked.extend(could_go.ticked.iter().cloned());
+                } else {
+                    could_go.ticked.iter().for_each(|i| _ = this.choice.ticked.remove(i));
+                }
+                cx.notify();
+            });
+        });
+        let text = look::two_lines(section.app.clone(), what, cx);
+        div().h(px(48.)).flex().items_center().gap(px(12.)).child(logo(self.logos.get(&section.id), 32., cx)).child(text).child(div().flex_none().w(px(20.)).child(tick))
+    }
+
+    fn keep_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let switch = look::switch("keep").is_on(self.keeps_settings).accessibility_label("Keep my settings and sign-ins").on_change(move |on, _, cx| {
             this.update(cx, |this, cx| {
@@ -295,17 +341,16 @@ impl Small {
                 cx.notify();
             })
         });
-        let text = look::two_lines("Keep my settings and sign-ins", format!("Choose this if you want to install {} again", one.app), cx);
-        card(cx).min_h(px(68.)).px(px(16.)).flex().items_center().gap(px(16.)).child(text).child(switch).into_any_element()
+        let text = look::two_lines("Keep my settings and sign-ins", "If you want to install it again", cx);
+        card(cx).min_h(px(68.)).px(px(16.)).flex().items_center().gap(px(16.)).child(icon(glyphs::CONTACT, 20.)).child(text).child(switch).into_any_element()
     }
 
-    fn ending(&self, sign: look::Mood, head: SharedString, text: SharedString, cx: &App) -> Div {
-        let sign = icon(sign.glyph(), 28.).foreground(crate::flow_page::sign_color(sign, cx));
-        let text = div().flex_1().min_w_0().child(strong(head, cx).text_size(px(16.)).line_height(px(24.))).child(body(text, cx).text_color(quiet(cx)));
-        div().flex().gap(px(16.)).child(div().flex_none().pt(px(4.)).child(sign)).child(text)
+    fn sign(mood: look::Mood, cx: &App) -> Option<AnyElement> {
+        Some(icon(mood.glyph(), 48.).foreground(crate::flow_page::sign_color(mood, cx)).into_any_element())
     }
 
-    fn page(&self, cx: &mut Context<Self>) -> Div {
+    /// What is on the page, and the buttons below it.
+    fn page(&self, cx: &mut Context<Self>) -> (Div, Vec<Button>) {
         let close = |cx: &mut Context<Self>, name: &'static str| Self::act(cx, "close", name, |_, cx| cx.quit());
         match self.page.clone().unwrap_or(Page::Ask) {
             Page::Ask => self.asking(cx),
@@ -316,29 +361,26 @@ impl Small {
                     this.stop.store(true, Ordering::Relaxed);
                     cx.notify();
                 });
-                let head = look::subtitle(format!("Removing {}", words::count(of, "leftover")), cx);
-                div().flex().flex_col().gap(px(12.)).child(head).child(bar).child(body(format!("{done} of {of}"), cx).text_color(quiet(cx))).child(Self::buttons(vec![stop.disabled(is_stopping)]))
+                let head = Self::head(self.logo(cx), format!("Removing {}", words::count(of, "leftover")), format!("{done} of {of}"), cx);
+                (div().flex().flex_col().gap(px(16.)).child(head).child(bar), vec![stop.disabled(is_stopping)])
             }
             Page::Done { items, bytes, until } => {
                 let size = if bytes == 0 { String::new() } else { format!(", {}", words::size(bytes)) };
-                let head = format!("{} removed{size}", words::count(items, "leftover"));
-                let text = format!("Until {}, Undo brings them back, but not the app itself.", until.long());
+                let (are, apps) = if self.sections.len() == 1 { ("is", "the app itself") } else { ("are", "the apps themselves") };
+                let text = format!("{} removed{size}. Until {}, Undo brings them back, but not {apps}.", words::count(items, "leftover"), until.long());
                 let buttons = vec![close(cx, "Done").accent(), Self::act(cx, "undo", "Undo", Self::undo)];
-                self.ending(look::Mood::Good, head.into(), text.into(), cx).flex_col().child(Self::buttons(buttons))
+                (Self::head(Self::sign(look::Mood::Good, cx), format!("{} {are} gone", self.name()), text, cx), buttons)
             }
             Page::SomeStayed { gone, of, bytes: _, why } => {
                 let left = of - gone;
-                let text = format!("{why} {} at the next restart.", if left == 1 { "It can go".to_string() } else { format!("The other {left} can go") });
+                let text = format!("{why} {} can go at the next restart.", if left == 1 { "It" } else { "They" });
                 let this = cx.entity();
                 let link = HyperlinkButton::new("see").content(format!("See the {}", items(left))).on_click(move |_, _, cx| this.update(cx, |this, cx| this.show_all(cx)));
                 let buttons = vec![Self::act(cx, "restart", "Remove at next restart", Self::at_restart).accent(), close(cx, "Close")];
-                let top = self.ending(look::Mood::Careful, format!("{gone} of {} removed", words::count(of, "leftover")).into(), text.into(), cx);
-                div().flex().flex_col().gap(px(4.)).child(top).child(div().flex().ml(px(32.)).child(link)).child(Self::buttons(buttons))
+                let head = Self::head(Self::sign(look::Mood::Careful, cx), format!("{gone} of {} removed", words::count(of, "leftover")), text, cx);
+                (div().flex().flex_col().gap(px(16.)).child(head).child(div().flex().ml(px(-12.)).child(link)), buttons)
             }
-            Page::Said { mood, head, text } => {
-                let top = self.ending(mood, head, text, cx);
-                div().flex().flex_col().gap(px(12.)).child(top).child(Self::buttons(vec![close(cx, "Close").accent()]))
-            }
+            Page::Said { mood, head, text } => (Self::head(Self::sign(mood, cx), head, text, cx), vec![close(cx, "Close").accent()]),
         }
     }
 
@@ -356,7 +398,7 @@ impl Small {
 
 impl Render for Small {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self.page(cx);
+        let (content, buttons) = self.page(cx);
         let this = cx.entity();
         // The window is as high as what is in it.
         let measure = canvas(
@@ -372,7 +414,7 @@ impl Render for Small {
             },
         );
         let hovered = Rc::new(cx.entity());
-        div().size_full().bg(color(keys::LAYER_FILL_COLOR_DEFAULT_BRUSH, cx)).child(
+        div().size_full().child(
             div()
                 .id("small")
                 .relative()
@@ -380,6 +422,7 @@ impl Render for Small {
                 .on_hover(move |is_hovered, _, cx| hovered.update(cx, |this, _| this.is_hovered = *is_hovered))
                 .child(TitleBar::new("small-title").window_title_bar(true).title(engine::NAME).icon(badge::badge(16.)))
                 .child(div().px(px(24.)).pt(px(12.)).pb(px(24.)).child(content))
+                .child(Self::buttons(buttons, cx))
                 .child(measure.absolute().inset_0()),
         )
     }

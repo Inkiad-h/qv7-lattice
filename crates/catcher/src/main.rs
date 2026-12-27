@@ -30,10 +30,22 @@ fn run(folder: &std::path::Path, action: &Action) -> bool {
     let Ok(program) = std::env::current_exe() else { return false };
     let Ok(mut copy) = Command::new(program).arg("--in").arg(folder).arg(task).args(ids).creation_flags(flags).spawn() else { return false };
     let start = Instant::now();
+    let stop = Event::new(Some(&catcher::stop()));
     loop {
         match copy.try_wait() {
             Ok(Some(status)) => return status.success(),
-            Ok(None) if start.elapsed() < LONGEST_WORK => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) if start.elapsed() < LONGEST_WORK => match &stop {
+                // Somebody wants us to end, so the copy ends too. The one who waits for
+                // the next change hears of it as well.
+                Some(stop) if stop.wait(Duration::from_millis(100)) => {
+                    let _ = copy.kill();
+                    let _ = copy.wait();
+                    Event::set_named(&catcher::stop());
+                    return false;
+                }
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(100)),
+            },
             _ => {
                 let _ = copy.kill();
                 let _ = copy.wait();
@@ -115,7 +127,14 @@ fn main() -> ExitCode {
             "--check" => check(&store, ids),
             "--photo" => photo(&store),
             "--links" => links(&store),
-            "--stop" => Event::set_named(&stop),
+            "--stop" => {
+                let is_told = Event::set_named(&stop);
+                let start = Instant::now();
+                while is_told && OnlyOne::is_held(&catcher::watching()) && start.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                is_told
+            }
             _ => false,
         },
     };

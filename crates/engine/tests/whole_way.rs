@@ -1,7 +1,6 @@
 //! Goes the whole way with real apps: list, uninstall, review, remove, undo. It
 //! installs and uninstalls things, so it only runs on a machine that is thrown away
 //! afterwards, and only when it is asked for by name.
-use engine::details;
 use engine::keep::Fate;
 use engine::work::Ended;
 use engine::{Again, Left, List, Listed, Origin, Work, run};
@@ -201,8 +200,13 @@ fn the_whole_way() {
     let app = find("Notepad++").expect("it was installed just now");
     assert_eq!(app.app.origin, Origin::Winget, "winget knows it");
     let start = Instant::now();
-    let details = details::read(&app, &list.apps).unwrap();
-    println!("details in {} ms: {details:?}", start.elapsed().as_millis());
+    work.prepare();
+    println!("noted everything in {} ms", start.elapsed().as_millis());
+    for round in ["at first", "again"] {
+        let start = Instant::now();
+        let details = work.details(&app, &list.apps).unwrap();
+        println!("details {round} in {} ms: {details:?}", start.elapsed().as_millis());
+    }
     let shared = plant(&Path::new(&std::env::var("ProgramData").unwrap()).join("Notepad++"));
     let own = plant(&Path::new(&std::env::var("APPDATA").unwrap()).join("Notepad++"));
     let ended = uninstall(&work, &quiet(app, "/S"));

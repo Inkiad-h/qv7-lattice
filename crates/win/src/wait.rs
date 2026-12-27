@@ -32,6 +32,12 @@ impl Event {
         (!handle.is_null()).then_some(Event(handle))
     }
 
+    /// Waits until it is set, but not longer than this. That takes it back.
+    pub fn wait(&self, longest: Duration) -> bool {
+        // SAFETY: the handle is ours and open.
+        unsafe { WaitForSingleObject(self.0, longest.as_millis() as u32) == WAIT_OBJECT_0 }
+    }
+
     /// Sets the event with this name. False when nobody is waiting for it.
     pub fn set_named(name: &str) -> bool {
         // SAFETY: the name ends with zero, and the handle is closed again.

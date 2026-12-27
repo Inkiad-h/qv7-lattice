@@ -166,6 +166,7 @@ impl Shell {
         self.work(
             cx,
             |work| {
+                work.read_anew();
                 let list = engine::List::read();
                 let sources = work.shelf.note_sources(list.apps.iter().filter_map(|l| Some((l.app.id.clone(), l.again.clone()?))));
                 (list, sources)
@@ -193,7 +194,8 @@ impl Shell {
                         this.apps.logos.extend(logos);
                         cx.notify();
                     },
-                    |_, (), _| {},
+                    // Only now, so that the list is complete first.
+                    |this, (), cx| this.work(cx, Work::prepare, |_, (), _| {}),
                 );
                 let apps = this.listed.clone();
                 this.work_on(
@@ -250,9 +252,9 @@ impl Shell {
         let (all, id) = (self.listed.clone(), id.to_string());
         self.work(
             cx,
-            move |_| {
+            move |work| {
                 let app = all.iter().find(|l| l.app.id == id)?;
-                let found = details::read(app, &all)?;
+                let found = work.details(app, &all)?;
                 let along = found.came_along.iter().filter_map(|id| all.iter().find(|l| l.app.id == *id)).map(|l| (l.app.name.clone(), l.app.size.unwrap_or(0))).collect();
                 Some((id, found, along))
             },

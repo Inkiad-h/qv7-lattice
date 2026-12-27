@@ -85,6 +85,7 @@ fn fill(shell: &mut Shell) {
         fate,
         again: has_source.then(|| engine::Again::Winget("Made.Up".into())),
         needs_admin: false,
+        is_reset: false,
     };
     shell.history = vec![
         past(0, "Nimbus Recorder", 31, 226.8, 0, Fate::Kept, true),

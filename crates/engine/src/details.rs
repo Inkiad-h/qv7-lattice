@@ -186,10 +186,8 @@ pub fn known_of<'a>(pc: &'a Pc, id: &str) -> Option<&'a Known> {
     pc.apps.iter().find(|k| k.installed.app.id == id)
 }
 
-/// Reads this PC for one app. This takes a moment.
-pub fn read(app: &Listed, all: &[Listed]) -> Option<Details> {
-    let pc = Pc::read();
-    let mut known = known_of(&pc, &app.app.id)?.clone();
+/// What this app does and keeps on this PC.
+pub fn read(app: &Listed, all: &[Listed], pc: &Pc, mut known: Known) -> Details {
     pc.complete(&mut known);
     let is_data = |f: &&win::Found| {
         let is_outside = f.item.path().is_some_and(|p| !app.installed.app.folders.iter().any(|o| p.is_same_or_inside(o)));
@@ -200,14 +198,14 @@ pub fn read(app: &Listed, all: &[Listed]) -> Option<Details> {
     let mut services: Vec<(String, bool)> = pc.registrations.iter().filter(|r| own(&r.target)).filter_map(|r| if let Item::Service(name) = &r.item { service(name) } else { None }).collect();
     services.sort();
     services.dedup();
-    Some(Details {
+    Details {
         data: found.iter().filter(is_data).map(|f| f.size.bytes).sum(),
         starts: starts(app, &pc.registrations),
         services,
-        came_along: came_along(app, all, &pc, &known),
+        came_along: came_along(app, all, pc, &known),
         is_well_known: known.claims.iter().any(|c| is_exact(c.evidence)),
         change: change_of(app),
-    })
+    }
 }
 
 /// Switches a start on or off, in the way Task Manager does.

@@ -1158,6 +1158,7 @@ dependencies = [
  "win",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "winget",
 ]
 
 [[package]]
@@ -2165,8 +2166,6 @@ dependencies = [
 [[package]]
 name = "gpui-winui-core"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e4602df5e30e0b69c34d5dd77ebfe33f6018fdb6836e23427b5a73a18b0be02"
 dependencies = [
  "gpui-base",
  "gpui-pre",
@@ -6409,6 +6408,16 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "winget"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+ "windows-collections 0.3.2",
+ "windows-core 0.62.2",
+ "windows-future 0.3.2",
+]
 
 [[package]]
 name = "winnow"

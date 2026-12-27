@@ -72,7 +72,17 @@ begin
   if FileExists(ExpandConstant('{app}\ocd-catcher.exe')) then
     if Exec(ExpandConstant('{app}\ocd-catcher.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code) then
       if Code = 0 then
-        Sleep(1000);
+        Sleep(500);
+end;
+
+{ Asks an open window to close, as the X in its corner does. }
+procedure CloseWindow();
+var
+  Code: Integer;
+begin
+  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/im ocd-window.exe', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    if Code = 0 then
+      Sleep(1500);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -87,7 +97,10 @@ var
   Forget: Boolean;
 begin
   if Step = usUninstall then
+  begin
+    CloseWindow();
     StopCatcher();
+  end;
   if Step <> usPostUninstall then
     exit;
   RegDeleteValue(HKCU, Run, '{#Name}');

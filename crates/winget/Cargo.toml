@@ -1,0 +1,16 @@
+[package]
+name = "winget"
+description = "Talks to winget, Microsoft's own package manager, to find and install newer versions of apps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "System", "Win32_System_Com"] }
+windows-collections = "0.3"
+windows-core = "0.62"
+windows-future = "0.3"
+
+[lints]
+workspace = true

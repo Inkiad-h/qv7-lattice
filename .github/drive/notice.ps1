@@ -26,10 +26,11 @@ try {
     Snap "3-ask"
     Tell-Tree "ocd-window"
     Click-On "ocd-window" "^Remove "
-    if (-not (Find-It "ocd-window" "^(Done|Close)$" 90 "Button")) { throw "the removal did not end" }
+    if (-not (Find-It "ocd-window" "^Done$" 90 "Button")) { throw "the removal did not end" }
     Snap "4-done"
     Tell-Tree "ocd-window"
     Say "its settings are gone: $(-not (Test-Path "$env:APPDATA\WinMerge"))"
+    [Win.Api]::SetCursorPos(300, 800) | Out-Null # It stays while the pointer is on it.
     Wait-Until "the small window closed by itself" 30 { -not (Get-Process ocd-window -ErrorAction SilentlyContinue) }
     $ok = -not (Test-Path "$env:APPDATA\WinMerge")
 } catch {

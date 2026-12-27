@@ -8,11 +8,12 @@ try {
     Put-Together
     Start-Process .\ocd-window.exe
     Click-On $W "^Start$"
-    if (-not (Find-It $W "Notepad\+\+" 40)) { throw "the list has no Notepad++" }
+    if (-not (Find-It $W "^\d+ apps" 40)) { throw "the list did not come" }
     Snap "1-apps"
     Tell-Tree $W
     [Windows.Forms.SendKeys]::SendWait("notepad")
     Start-Sleep -Milliseconds 700
+    if (-not (Find-It $W "Notepad\+\+" 10)) { throw "the list has no Notepad++" }
     Snap "2-typed"
     Click-On $W "Notepad\+\+"
     Start-Sleep 1

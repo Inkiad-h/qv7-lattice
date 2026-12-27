@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use win::{Before, Folders, Found, Installed, Known, Pc, Photo, Related, Shot};
 
@@ -21,6 +22,8 @@ const CALM: &str = "calm.photo";
 const BEGIN: &str = "begin.photo";
 /// The identities that shortcuts carried at any time, for apps that are still here.
 const LINKS: &str = "links.json";
+
+const NOT_COMPLETE: &str = "the list of installed apps could not be read completely";
 
 /// An identity, and the program that its shortcut starts.
 type Link = (String, WinPath);
@@ -74,6 +77,14 @@ fn is_ours(folders: &Folders, item: &Item) -> bool {
     let own = folders.local.iter().chain(&folders.program_data).filter_map(|f| f.join(crate::NAME));
     let elsewhere = WinPath::parse(&format!(r"{}\{} removed", &path.as_str()[..2], crate::NAME));
     own.chain(elsewhere).any(|o| path.is_same_or_inside(&o))
+}
+
+/// What was read from the program files of an app stays true while it is not changed.
+fn take_over(app: &mut Known, old: &Known) {
+    if old.installed == app.installed {
+        (app.names, app.makers, app.engine) = (old.names.clone(), old.makers.clone(), old.engine);
+        (app.programs, app.stated) = (old.programs.clone(), old.stated.clone());
+    }
 }
 
 /// A short file name for an app's id, which is the same in every version.
@@ -172,52 +183,75 @@ impl Store {
         Ok(all.len())
     }
 
+    /// Adds what only the program files of the app tell, if they were read before.
+    /// Reading them takes time.
+    pub fn fill(&self, app: &mut Known) {
+        if let Some(old) = self.known(&app.installed.app.id) {
+            take_over(app, &old);
+        }
+    }
+
+    /// Writes down what is known about this app. Gives true when it is new, or another
+    /// version than before.
+    fn record(&self, pc: &Pc, app: &Known, replaced: &[String], now: &dyn Fn() -> Rc<Shot>, before: &Before) -> io::Result<bool> {
+        let mut app = app.clone();
+        let same = self.known(&app.installed.app.id);
+        let is_as_before = |old: &Known| {
+            let (old, new) = (&old.installed.app, &app.installed.app);
+            old.version == new.version && old.folders == new.folders
+        };
+        let is_new = !same.as_ref().is_some_and(is_as_before);
+        // A new version may have another id. It goes on where the old one stopped.
+        let of_old_version = || replaced.iter().filter_map(|id| self.known(id)).find(|old| is_replaced_by(&old.installed, &app.installed));
+        if let Some(old) = same.or_else(of_old_version) {
+            take_over(&mut app, &old);
+            // An update may make the program folder anew.
+            app.since = old.since.into_iter().chain(app.since).min();
+            // What an app used while it ran is only seen now and then, and what
+            // arrived with it only once.
+            let is_there = |item: &Item| item.path().is_none_or(|p| Path::new(p.as_str()).exists());
+            for (evidence, most) in [(Evidence::UsedByRunningApp, 50), (Evidence::SeenArriving, 500)] {
+                let seen = old.claims.iter().filter(|c| c.evidence == evidence && !app.claims.contains(c) && is_there(&c.item));
+                let more: Vec<_> = seen.take(most).cloned().collect();
+                app.claims.extend(more);
+            }
+        }
+        pc.complete(&mut app);
+        if is_new {
+            let mut arrived = pc.arrived(&app, &now(), before);
+            arrived.retain(|c| !app.claims.contains(c));
+            if !arrived.is_empty() {
+                self.log(&format!("{} things arrived with {}", arrived.len(), app.installed.app.name));
+            }
+            app.claims.extend(arrived);
+        }
+        write(&self.app_file(&app.installed.app.id), &app)?;
+        Ok(is_new)
+    }
+
     /// Saves what is known about every installed app. Records of apps that are
     /// gone stay until `forget`.
     pub fn save(&self, pc: &Pc, replaced: &[String]) -> io::Result<()> {
+        self.save_while(pc, replaced, &|| true)
+    }
+
+    /// The same, but it stops when something more important comes.
+    pub fn save_while(&self, pc: &Pc, replaced: &[String], go_on: &dyn Fn() -> bool) -> io::Result<()> {
         if !pc.complete {
-            return Err(io::Error::other("the list of installed apps could not be read completely"));
+            return Err(io::Error::other(NOT_COMPLETE));
         }
-        let now = Shot::take(&pc.folders);
+        let now = Rc::new(Shot::take(&pc.folders));
         let before = Before { calm: self.photo(CALM), begin: self.photo(BEGIN) };
+        let stopped = || io::Error::from(io::ErrorKind::Interrupted);
         let mut has_new = false;
         for app in pc.apps.iter().filter(|k| !k.installed.hidden) {
-            let mut app = app.clone();
-            let same = self.known(&app.installed.app.id);
-            let is_as_before = |old: &Known| {
-                let (old, new) = (&old.installed.app, &app.installed.app);
-                old.version == new.version && old.folders == new.folders
-            };
-            let is_new = !same.as_ref().is_some_and(is_as_before);
-            // A new version may have another id. It goes on where the old one stopped.
-            let of_old_version = || replaced.iter().filter_map(|id| self.known(id)).find(|old| is_replaced_by(&old.installed, &app.installed));
-            if let Some(old) = same.or_else(of_old_version) {
-                if old.installed == app.installed {
-                    (app.names, app.makers, app.engine) = (old.names, old.makers, old.engine);
-                    (app.programs, app.stated) = (old.programs, old.stated);
-                }
-                // An update may make the program folder anew.
-                app.since = old.since.into_iter().chain(app.since).min();
-                // What an app used while it ran is only seen now and then, and what
-                // arrived with it only once.
-                let is_there = |item: &Item| item.path().is_none_or(|p| Path::new(p.as_str()).exists());
-                for (evidence, most) in [(Evidence::UsedByRunningApp, 50), (Evidence::SeenArriving, 500)] {
-                    let seen = old.claims.iter().filter(|c| c.evidence == evidence && !app.claims.contains(c) && is_there(&c.item));
-                    let more: Vec<_> = seen.take(most).cloned().collect();
-                    app.claims.extend(more);
-                }
+            if !go_on() {
+                return Err(stopped());
             }
-            pc.complete(&mut app);
-            if is_new {
-                has_new = true;
-                let mut arrived = pc.arrived(&app, &now, &before);
-                arrived.retain(|c| !app.claims.contains(c));
-                if !arrived.is_empty() {
-                    self.log(&format!("{} things arrived with {}", arrived.len(), app.installed.app.name));
-                }
-                app.claims.extend(arrived);
-            }
-            write(&self.app_file(&app.installed.app.id), &app)?;
+            has_new |= self.record(pc, app, replaced, &|| now.clone(), &before)?;
+        }
+        if !go_on() {
+            return Err(stopped());
         }
         let mut index: Vec<Installed> = pc.listed.iter().filter(|i| !i.hidden).cloned().collect();
         index.extend(self.index().into_iter().filter(|i| !pc.is_installed(&i.app.id) && !replaced.contains(&i.app.id)));
@@ -231,6 +265,21 @@ impl Store {
         }
         self.delete_records(replaced.iter().filter(|id| !pc.is_installed(id)));
         Ok(())
+    }
+
+    /// Saves what is known about this one app, because somebody waits for its uninstaller.
+    pub fn save_app(&self, pc: &Pc, id: &str) -> io::Result<()> {
+        let is_it = |i: &&Installed| i.app.id == id;
+        let Some(installed) = pc.listed.iter().find(is_it).cloned() else { return Err(io::ErrorKind::NotFound.into()) };
+        if let Some(app) = pc.apps.iter().find(|k| k.installed.app.id == id) {
+            let before = Before { calm: self.photo(CALM), begin: self.photo(BEGIN) };
+            self.record(pc, app, &[], &|| Rc::new(Shot::take(&pc.folders)), &before)?;
+        }
+        let mut index = self.index();
+        index.retain(|i| !is_it(&i));
+        index.push(installed);
+        write(&self.index_file(), &index)?;
+        self.note_links(&pc.links).map(drop)
     }
 
     fn delete_records<'a>(&self, ids: impl Iterator<Item = &'a String>) {
@@ -251,7 +300,7 @@ impl Store {
     /// nothing when they left nothing.
     pub fn check(&self, pc: &Pc, ids: &[String]) -> io::Result<Option<PathBuf>> {
         if !pc.complete {
-            return Err(io::Error::other("the list of installed apps could not be read completely"));
+            return Err(io::Error::other(NOT_COMPLETE));
         }
         let now = Shot::take(&pc.folders);
         let before = Before { calm: self.photo(CALM), begin: self.photo(BEGIN) };

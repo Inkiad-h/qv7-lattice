@@ -70,6 +70,9 @@ pub struct Past {
     pub again: Option<Again>,
     /// A part of it is kept where only administrators get in.
     pub needs_admin: bool,
+    /// The app is still there, and only its settings were moved away.
+    #[serde(default)]
+    pub is_reset: bool,
 }
 
 impl Past {
@@ -136,12 +139,12 @@ impl Shelf {
         &self.folder
     }
 
-    fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+    pub(crate) fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
         let saved: Saved<T> = serde_json::from_slice(&std::fs::read(self.folder.join(name)).ok()?).ok()?;
         (saved.format == FORMAT).then_some(saved.content)
     }
 
-    fn save<T: Serialize>(&self, name: &str, content: T) -> io::Result<()> {
+    pub(crate) fn save<T: Serialize>(&self, name: &str, content: T) -> io::Result<()> {
         write(&self.folder.join(name), &serde_json::to_vec(&Saved { format: FORMAT, content })?)
     }
 
@@ -245,7 +248,7 @@ mod tests {
     use super::*;
 
     fn past(number: u64, bytes: u64) -> Past {
-        Past { number, app: "Foo".into(), app_id: "foo".into(), items: 1, bytes, stayed: 0, fate: Fate::Kept, again: None, needs_admin: false }
+        Past { number, app: "Foo".into(), app_id: "foo".into(), items: 1, bytes, stayed: 0, fate: Fate::Kept, again: None, needs_admin: false, is_reset: false }
     }
 
     #[test]

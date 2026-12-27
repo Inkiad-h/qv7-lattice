@@ -101,6 +101,15 @@ pub fn plain_icon_button(id: impl Into<ElementId>, glyph: Glyph, name: impl Into
         .content(icon(glyph, 16.).into_any_element())
 }
 
+/// These two signs are only in the icon font of Windows 11.
+pub fn warning() -> Glyph {
+    if gpui_winui::text::has_fluent_icons() { glyphs::WARNING_SOLID } else { glyphs::WARNING }
+}
+
+pub fn safe() -> Glyph {
+    if gpui_winui::text::has_fluent_icons() { glyphs::SHIELD_TASK } else { glyphs::SHIELD }
+}
+
 /// A switch without words. WinUI keeps room for them, which leaves a hole at the
 /// end of a card.
 pub fn switch(id: impl Into<ElementId>) -> ToggleSwitch {
@@ -159,7 +168,7 @@ impl Mood {
     pub fn glyph(self) -> Glyph {
         match self {
             Mood::Good => glyphs::COMPLETED_SOLID,
-            Mood::Careful => glyphs::WARNING_SOLID,
+            Mood::Careful => warning(),
             Mood::Bad => glyphs::STATUS_ERROR_FULL,
             Mood::Plain => glyphs::INFO,
         }

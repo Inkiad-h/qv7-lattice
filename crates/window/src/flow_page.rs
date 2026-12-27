@@ -323,7 +323,7 @@ impl Shell {
         };
         let needs_admin = flow.lines().any(|l| flow.choice.has(l) && engine::needs_admin(&l.item));
         let go = Button::new("remove").accent().disabled(count == 0);
-        let go = if needs_admin { go.content(look::icon_and_text(glyphs::SHIELD, text)) } else { go.content(text) };
+        let go = if needs_admin { go.content(look::icon_and_text(glyphs::SHIELD, text.clone())).accessibility_label(text) } else { go.content(text) };
         let total = if count == 0 { "Nothing is ticked".into() } else { words::count_and_size(count, "leftover", bytes) };
         let bar = div()
             .flex_none()
@@ -520,7 +520,7 @@ impl Shell {
             .content(move |_, _, cx| {
                 let sign = |(i, s): (usize, &engine::review::Sign)| {
                     let mood = if s.is_for { Mood::Good } else { Mood::Careful };
-                    let glyph = if s.is_for { glyphs::COMPLETED } else { glyphs::WARNING_SOLID };
+                    let glyph = if s.is_for { glyphs::COMPLETED } else { look::warning() };
                     div().id(i).flex().gap(px(12.)).child(div().pt(px(2.)).child(icon(glyph, 16.).foreground(sign_color(mood, cx)))).child(div().flex_1().min_w_0().child(body(s.text.clone(), cx)))
                 };
                 let place = item.path().cloned();

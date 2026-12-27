@@ -13,6 +13,7 @@ rules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 win.workspace = true
+winget.workspace = true
 windows = { version = "0.62", features = [
     "ApplicationModel",
     "Data_Xml_Dom",

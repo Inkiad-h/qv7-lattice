@@ -17,12 +17,14 @@ catcher = { path = "crates/catcher" }
 remove = { path = "crates/remove" }
 nasty = { path = "crates/nasty" }
 engine = { path = "crates/engine" }
+winget = { path = "crates/winget" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Our copy, with small fixes. See OCD-CHANGES.md there.
 [patch.crates-io]
 gpui-winui-controls = { path = "vendor/gpui-winui-controls" }
+gpui-winui-core = { path = "vendor/gpui-winui-core" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

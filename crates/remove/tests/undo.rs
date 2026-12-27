@@ -178,44 +178,61 @@ fn nobody_can_swap_a_folder_under_our_hands() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let room = Room::new("swap");
     for n in 0..40 {
-        room.write(&format!(r"Victim\Data\{n}.txt"), "precious");
+        room.write(&format!(r"Victim\Data\of the victim {n}.txt"), "precious");
     }
     let victim = room.all("Victim");
     let is_over = AtomicBool::new(false);
-    let (way, aside, target) = (room.path("App"), room.path("App aside"), room.path("Victim"));
-    let swaps = std::thread::scope(|s| {
+    let (way, aside, link) = (room.path("App"), room.path("App aside"), room.path("App link"));
+    // Made only once, so that changing one for the other takes no time.
+    let linked = Command::new("cmd").args(["/C", "mklink", "/J", link.as_str(), room.path("Victim").as_str()]).output();
+    assert!(linked.is_ok_and(|o| o.status.success()));
+    let rename = |from: &WinPath, to: &WinPath| std::fs::rename(from.as_str(), to.as_str()).is_ok();
+    let (swaps, takes, lost) = std::thread::scope(|s| {
         let swapping = s.spawn(|| {
             let mut swaps = 0;
             while !is_over.load(Ordering::Relaxed) {
-                if std::fs::rename(way.as_str(), aside.as_str()).is_ok() {
-                    let linked = Command::new("cmd").args(["/C", "mklink", "/J", way.as_str(), target.as_str()]).output();
-                    swaps += usize::from(linked.is_ok_and(|o| o.status.success()));
-                    // Removes the link only.
-                    let _ = std::fs::remove_dir(way.as_str());
-                    let _ = std::fs::rename(aside.as_str(), way.as_str());
+                if rename(&way, &aside) {
+                    if rename(&link, &way) {
+                        swaps += 1;
+                        std::thread::sleep(std::time::Duration::from_micros(swaps % 7 * 300));
+                        // It cannot be renamed while somebody has something open below it.
+                        while !rename(&way, &link) {
+                            std::thread::yield_now();
+                        }
+                    }
+                    if !rename(&aside, &way) {
+                        // The other side has made it anew.
+                        let _ = std::fs::remove_dir_all(aside.as_str());
+                    }
                 }
                 std::thread::yield_now();
             }
             swaps
         });
         let start = std::time::Instant::now();
+        let (mut takes, mut lost) = (0, 0);
         while start.elapsed().as_secs() < 8 {
+            let _ = std::fs::create_dir_all(room.path(r"App\Data").as_str());
             for n in 0..40 {
-                let _ = std::fs::create_dir_all(room.path(r"App\Data").as_str());
-                let _ = std::fs::write(room.path(&format!(r"App\Data\{n}.txt")).as_str(), "precious");
+                let _ = std::fs::write(room.path(&format!(r"App\Data\{n}.txt")).as_str(), "of the app");
             }
             let (id, _) = room.take(&room.folder(r"App\Data"), &[]);
+            lost = victim.keys().filter(|f| !Path::new(f).exists()).count();
+            if lost > 0 {
+                break;
+            }
             if let Some(id) = id {
+                takes += 1;
                 let _ = undo(&room.home, &room.folders, id);
                 let _ = forget(&room.home, &room.folders, id);
             }
         }
         is_over.store(true, Ordering::Relaxed);
-        swapping.join().unwrap()
+        (swapping.join().unwrap(), takes, lost)
     });
-    assert!(swaps > 20, "it was swapped only {swaps} times");
-    let _ = std::fs::remove_dir(way.as_str()).or_else(|_| std::fs::remove_dir_all(way.as_str()));
-    // The same names lie in both, so an undo may have put a file there. None is gone.
+    println!("{swaps} swaps, {takes} removals");
+    assert_eq!(lost, 0, "files of somebody else were taken");
+    assert!(swaps > 20 && takes > 5, "only {swaps} swaps and {takes} removals");
     let now = room.all("Victim");
     victim.iter().for_each(|(file, text)| assert_eq!(now.get(file), Some(text), "{file} must stay"));
 }

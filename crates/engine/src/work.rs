@@ -1,7 +1,7 @@
 //! The way from "Uninstall" to "it is gone", and back again. Everything in here
 //! takes its time, so the window calls it from a thread of its own.
 use crate::admin::{Admin, Reply, Request, pc_for};
-use crate::details::{self, Switch};
+use crate::details::{self, Details, Switch};
 use crate::keep::{Fate, Later, Past, Shelf, too_old};
 use crate::list::{Again, Listed};
 use crate::review::Section;
@@ -14,13 +14,16 @@ use rules::Item;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use win::wait::OnlyOne;
 use win::{Folders, Known, Pc};
 
 /// Windows and the uninstaller tidy up a little after they say that they are done.
 const PAUSE: Duration = Duration::from_millis(1500);
+
+/// For so long, what was read about this PC is good enough to show something.
+const RECENT: Duration = Duration::from_secs(180);
 
 /// What an app left, and where that is written down until the user has decided.
 #[derive(Clone, Debug)]
@@ -91,6 +94,16 @@ pub struct Work {
     /// Lets the helper do its part even when this program could do it itself. For tests.
     pub always_asks: bool,
     admin: Mutex<Admin>,
+    /// What was read a moment ago, so that nobody waits for it twice.
+    recent: Arc<Mutex<Option<(Instant, Arc<Pc>)>>>,
+    /// Held by whoever writes the records of the apps.
+    noting: Mutex<()>,
+    /// An uninstall goes on, and the records of the other apps can wait.
+    is_busy: AtomicBool,
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
 fn is_entry(item: &Item) -> bool {
@@ -103,7 +116,7 @@ impl Work {
         let folders = Folders::find();
         let home = Home::usual(&folders, catcher::NAME)?;
         let folder = Store::usual_folder()?;
-        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default() })
+        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default(), recent: Arc::default(), noting: Mutex::default(), is_busy: AtomicBool::new(false) })
     }
 
     /// Then no helper is needed.
@@ -113,7 +126,69 @@ impl Work {
 
     /// The helper does one thing at a time.
     fn admin(&self) -> MutexGuard<'_, Admin> {
-        self.admin.lock().unwrap_or_else(|broken| broken.into_inner())
+        lock(&self.admin)
+    }
+
+    /// This PC, not older than a few minutes. Good for showing something and for
+    /// noting what an app uses, but not for deciding what may go.
+    fn recent_pc(&self) -> Arc<Pc> {
+        let mut recent = lock(&self.recent);
+        if let Some((at, pc)) = recent.as_ref()
+            && at.elapsed() < RECENT
+        {
+            return pc.clone();
+        }
+        let (at, pc) = (Instant::now(), Arc::new(Pc::read()));
+        *recent = Some((at, pc.clone()));
+        // It is big, so it goes when nobody needs it any more.
+        let kept = self.recent.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(RECENT);
+            lock(&kept).take_if(|(other, _)| *other == at);
+        });
+        pc
+    }
+
+    /// Something has changed, so the next one who asks gets it as it is now.
+    pub fn read_anew(&self) {
+        lock(&self.recent).take();
+    }
+
+    fn is_recent(&self, pc: &Arc<Pc>) -> bool {
+        // Whoever holds it is reading it anew.
+        self.recent.try_lock().is_ok_and(|r| r.as_ref().is_some_and(|(_, other)| Arc::ptr_eq(pc, other)))
+    }
+
+    /// Reads ahead what the user will probably want next, and notes what is known
+    /// about every app when the background program does not do that.
+    pub fn prepare(&self) {
+        let pc = self.recent_pc();
+        pc.warm();
+        if OnlyOne::is_held(&catcher::watching()) || OnlyOne::is_held(&catcher::busy()) {
+            return;
+        }
+        let _noting = lock(&self.noting);
+        let go_on = || !self.is_busy.load(Ordering::Relaxed) && self.is_recent(&pc);
+        match self.store.save_while(&pc, &[], &go_on) {
+            Err(problem) if problem.kind() != std::io::ErrorKind::Interrupted => self.store.log(&format!("could not note the apps: {problem}")),
+            _ => {}
+        }
+    }
+
+    /// What the app does on this PC.
+    pub fn details(&self, app: &Listed, all: &[Listed]) -> Option<Details> {
+        let find = |pc: &Pc| details::known_of(pc, &app.app.id).cloned();
+        let mut pc = self.recent_pc();
+        let mut known = find(&pc);
+        if known.is_none() {
+            // It was installed a moment ago.
+            self.read_anew();
+            pc = self.recent_pc();
+            known = find(&pc);
+        }
+        let mut known = known?;
+        self.store.fill(&mut known);
+        Some(details::read(app, all, &pc, known))
     }
 
     fn left(&self, file: &Path, made: u64, remains: Remains) -> Left {
@@ -145,10 +220,21 @@ impl Work {
     pub fn uninstall(&self, app: &Listed, stop: &AtomicBool, tell: &dyn Fn(At)) -> Ended {
         // The catcher keeps quiet as long as this lives.
         let _busy = OnlyOne::new(&catcher::busy());
+        self.is_busy.store(true, Ordering::Relaxed);
+        let ended = self.uninstall_now(app, stop, tell);
+        self.read_anew();
+        self.is_busy.store(false, Ordering::Relaxed);
+        ended
+    }
+
+    fn uninstall_now(&self, app: &Listed, stop: &AtomicBool, tell: &dyn Fn(At)) -> Ended {
         let id = &app.app.id;
-        let pc = Pc::read();
+        let pc = self.recent_pc();
         // What the catcher saved before is good enough if this fails.
-        let noted = self.store.save(&pc, &[]).and_then(|()| self.store.begin(&self.folders));
+        let noted = {
+            let _noting = lock(&self.noting);
+            self.store.save_app(&pc, id).and_then(|()| self.store.begin(&self.folders))
+        };
         if let Err(problem) = noted {
             self.store.log(&format!("could not note everything before uninstalling: {problem}"));
         }
@@ -255,8 +341,9 @@ impl Work {
         // The catcher must not take this for an uninstall by somebody else.
         let _busy = left.remains.is_installed.then(|| OnlyOne::new(&catcher::busy()));
         let removed = self.remove_items(known, wanted, left.remains.is_installed, go_on);
+        self.read_anew();
         let size = |item: &Item| left.remains.found.iter().find(|f| f.item == *item).map_or(0, |f| f.size.bytes);
-        let done = self.note(known, wanted, removed, again, &size);
+        let done = self.note(known, wanted, removed, again, &size, false);
         // What was not reached stays on the list, like what could not go.
         let is_gone = |item: &Item| done.1.contains(item);
         let stayed: Vec<Item> = wanted.iter().filter(|i| !is_gone(i)).cloned().collect();
@@ -267,6 +354,20 @@ impl Work {
             _ = self.store.forget(&[left.id().to_string()]);
         }
         Removed { rest: stayed, ..done.0 }
+    }
+
+    /// Moves away what an app needs no longer, although it is still installed.
+    pub(crate) fn move_away(&self, known: &Known, wanted: &[Item], again: Option<Again>, size: &dyn Fn(&Item) -> u64) -> Removed {
+        let removed = self.remove_items(known, wanted, true, &mut |_| true);
+        self.note(known, wanted, removed, again, size, true).0
+    }
+
+    pub(crate) fn scope_of(&self, item: &Item) -> Scope {
+        self.home.scope_of(item, &self.folders)
+    }
+
+    pub(crate) fn fill(&self, known: &mut Known) {
+        self.store.fill(known);
     }
 
     fn remove_items(&self, known: &Known, wanted: &[Item], is_installed: bool, go_on: &mut dyn FnMut(usize) -> bool) -> (u64, Outcome, bool) {
@@ -288,7 +389,12 @@ impl Work {
             goes_on = go_on(n);
             goes_on
         };
-        let answer = self.admin().ask(&request, &mut step);
+        // Both sides look again at what is there. This side does it while the other works.
+        let (answer, pc) = std::thread::scope(|s| {
+            let pc = (!own.is_empty()).then(|| s.spawn(|| pc_for(known, is_installed)));
+            let answer = self.admin().ask(&request, &mut step);
+            (answer, pc.and_then(|p| p.join().ok()))
+        });
         let mut is_kept_there = false;
         match answer {
             Ok(Reply::Removed { is_any, gone, stayed }) => {
@@ -298,7 +404,8 @@ impl Work {
         }
         out.id = is_kept_there.then_some(number);
         if goes_on && !own.is_empty() {
-            let more = remove::remove_step_by_step(&self.home, &pc_for(known, is_installed), known, &cloned(&own), options, &mut |n| go_on(shared.len() + n));
+            let pc = pc.unwrap_or_else(|| pc_for(known, is_installed));
+            let more = remove::remove_step_by_step(&self.home, &pc, known, &cloned(&own), options, &mut |n| go_on(shared.len() + n));
             out.id = out.id.or(more.id);
             out.gone.extend(more.gone);
             out.stayed.extend(more.stayed);
@@ -307,7 +414,7 @@ impl Work {
     }
 
     /// Writes it into the history. Also gives what is gone.
-    fn note(&self, known: &Known, wanted: &[Item], (_, out, needs_admin): (u64, Outcome, bool), again: Option<Again>, size: &dyn Fn(&Item) -> u64) -> (Removed, Vec<Item>) {
+    fn note(&self, known: &Known, wanted: &[Item], (_, out, needs_admin): (u64, Outcome, bool), again: Option<Again>, size: &dyn Fn(&Item) -> u64, is_reset: bool) -> (Removed, Vec<Item>) {
         let mut gone = out.gone;
         // It went away in some other way.
         gone.extend(out.stayed.iter().filter(|(i, p)| *p == Problem::Gone && wanted.contains(i)).map(|(i, _)| i.clone()));
@@ -333,6 +440,7 @@ impl Work {
                 fate: Fate::Kept,
                 again,
                 needs_admin,
+                is_reset,
             };
             if let Err(problem) = self.shelf.change_history(|all| all.push(past)) {
                 self.store.log(&format!("the history could not be written: {problem}"));
@@ -409,6 +517,7 @@ impl Work {
 
     /// Brings a removal back. Gives what could not come back, and why.
     pub fn undo(&self, number: u64) -> Result<Vec<(Item, Problem)>, Problem> {
+        self.make_room(number)?;
         let is_shared = self.past(number).is_none_or(|p| p.needs_admin);
         let is_admin = self.is_admin();
         let mut problems = Vec::new();
@@ -434,6 +543,7 @@ impl Work {
             }
             take(remove::undo_in(&self.home, &self.folders, number, &[Scope::User]))?;
         }
+        self.read_anew();
         if !is_any {
             return Err(Problem::Gone);
         }

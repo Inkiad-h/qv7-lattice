@@ -449,7 +449,7 @@ impl Shell {
         });
         let knows = more.is_well_known.then(|| {
             let text = "Its installer kept an exact list of what it added, so little will be left to guess.";
-            let sign = icon(glyphs::SHIELD_TASK, 16.).foreground(gpui_winui::active_theme(cx).color(keys::SYSTEM_FILL_COLOR_SUCCESS_BRUSH));
+            let sign = icon(look::safe(), 16.).foreground(gpui_winui::active_theme(cx).color(keys::SYSTEM_FILL_COLOR_SUCCESS_BRUSH));
             let line = div().flex().gap(px(12.)).child(div().pt(px(2.)).child(sign)).child(div().flex_1().min_w_0().child(strong("OCD knows this app well", cx)).child(caption(text, cx)));
             div().flex().flex_col().gap(px(12.)).child(divider(cx)).child(line)
         });
@@ -524,5 +524,5 @@ fn join(names: impl Iterator<Item = String>) -> String {
 
 /// A question in a flyout: one sentence of explanation, one button.
 pub fn question(head: String, text: SharedString, yes: Button, cx: &App) -> Div {
-    div().w(px(288.)).flex().flex_col().gap(px(12.)).child(strong(head, cx)).child(body(text, cx)).child(div().mt(px(4.)).flex().child(yes))
+    div().w(px(264.)).flex().flex_col().gap(px(12.)).child(strong(head, cx)).child(body(text, cx)).child(div().mt(px(4.)).flex().child(yes))
 }
