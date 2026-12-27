@@ -156,11 +156,15 @@ fn give_rights(task: &IRegisteredTask, wanted: &str) {
             println!("    {rights} with {how}: {answer:?}, now {}", now());
         }
     };
-    let own = own_rights(wanted);
-    let but_last = match (wanted.rfind(";ID;"), own.rfind('(')) {
-        (Some(folder), Some(at)) if wanted.rfind('(') > Some(folder) => &own[..at],
-        _ => own.as_str(),
-    };
+    let mut own = own_rights(wanted);
+    let has_folders = own != wanted;
+    // Nothing from the folder means that the task is shut off from it. Windows does
+    // not always say so itself.
+    if !has_folders && let Some(rest) = own.strip_prefix("D:(") {
+        own = format!("D:P({rest}");
+    }
+    let ends_with_own = wanted.rfind('(').is_some_and(|at| !has_folders || wanted.rfind(";ID;").is_some_and(|folder| folder < at));
+    let but_last = own.rfind('(').filter(|_| ends_with_own).map_or(own.as_str(), |at| &own[..at]);
     let ways = [(but_last, 0), (own.as_str(), TASK_DONT_ADD_PRINCIPAL_ACE.0), (own.as_str(), 0)];
     let is_right = || now() == wanted;
     if is_right() || ways.iter().filter(|(rights, _)| rights.contains('(')).any(|(rights, how)| {
