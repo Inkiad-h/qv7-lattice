@@ -14,6 +14,11 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// What an app keeps, which can be nothing at all.
+pub fn data(bytes: u64) -> String {
+    if bytes == 0 { "None".into() } else { size(bytes) }
+}
+
 /// `1 leftover`, `31 leftovers`.
 pub fn count(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }

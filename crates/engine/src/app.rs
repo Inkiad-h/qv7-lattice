@@ -46,6 +46,8 @@ pub struct App {
     pub used: Option<Day>,
     /// The program itself. Nothing while it is not known yet.
     pub size: Option<u64>,
+    /// Settings, sign-ins, cache and other data outside of its own folder.
+    pub data: Option<u64>,
     /// For a preinstalled app: what one would lose.
     pub loss: Option<String>,
 }
@@ -73,6 +75,7 @@ pub enum Order {
     Installed,
     Used,
     Size,
+    Data,
 }
 
 /// The names as people sort them: capital letters do not matter.
@@ -93,6 +96,7 @@ pub fn sort(apps: &mut [&App], order: Order, backwards: bool) {
         Order::Installed => apps.sort_by(|a, b| known(a.installed, b.installed, backwards)),
         Order::Used => apps.sort_by(|a, b| known(a.used, b.used, backwards)),
         Order::Size => apps.sort_by(|a, b| known(a.size, b.size, backwards)),
+        Order::Data => apps.sort_by(|a, b| known(a.data, b.data, backwards)),
     }
 }
 

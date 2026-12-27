@@ -3,19 +3,16 @@ use crate::jobs::{Tell, Works};
 use crate::look::Logo;
 use crate::shell::Shell;
 use crate::state::*;
-use engine::list::{folder_of, size_of};
+use engine::count::Counted;
+use engine::list::folder_of;
 use engine::work::{At, Ended, Removed, until};
-use engine::{Again, Choice, Left, Listed, Work, details, keep, picture, run, watching, words};
+use engine::{Again, Choice, Left, Listed, Work, details, picture, run, watching, words};
 use gpui::{ClipboardItem, Context, SharedString};
 use rules::Item;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-
-/// Sizes arrive one by one. The list is only drawn again after this time.
-const TOGETHER: Duration = Duration::from_millis(250);
 
 /// News about several apps, one after the other.
 enum Turned {
@@ -47,34 +44,6 @@ fn read_logos(apps: &[Listed], work: &Work, tell: Tell<Vec<(String, Logo)>>) {
             });
         }
     });
-}
-
-/// Measures the apps whose size is not known from an earlier time.
-fn read_sizes(apps: &[Listed], work: &Work, tell: Tell<HashMap<String, u64>>) {
-    let mut known = work.shelf.sizes();
-    let is_same = |app: &Listed, m: &keep::Measured| m.version == app.app.version && m.changed == app.installed.changed;
-    let (mut ready, mut told) = (HashMap::new(), Instant::now());
-    known.retain(|id, _| apps.iter().any(|a| a.app.id == *id));
-    for app in apps {
-        if let Some(m) = known.get(&app.app.id).filter(|m| is_same(app, m)) {
-            ready.insert(app.app.id.clone(), m.bytes);
-        }
-    }
-    let missing: Vec<&Listed> = apps.iter().filter(|a| !ready.contains_key(&a.app.id)).collect();
-    tell(std::mem::take(&mut ready));
-    for app in missing {
-        // Windows itself lies there, so this would take forever and say nothing.
-        let measured = engine::measure::folders(&app.installed.app.folders, &AtomicBool::new(false));
-        let Some(bytes) = size_of(app.app.size, measured) else { continue };
-        known.insert(app.app.id.clone(), keep::Measured { version: app.app.version.clone(), changed: app.installed.changed, bytes });
-        ready.insert(app.app.id.clone(), bytes);
-        if told.elapsed() > TOGETHER {
-            told = Instant::now();
-            tell(std::mem::take(&mut ready));
-        }
-    }
-    tell(ready);
-    work.shelf.save_sizes(&known);
 }
 
 impl Works for Shell {
@@ -177,6 +146,11 @@ impl Shell {
     }
 
     pub fn read_apps(&mut self, cx: &mut Context<Self>) {
+        self.read_apps_and_count(false, cx);
+    }
+
+    /// `anew` counts every size again, also those that were counted a moment ago.
+    pub fn read_apps_and_count(&mut self, anew: bool, cx: &mut Context<Self>) {
         // Two at once would only disturb each other.
         if std::mem::replace(&mut self.is_reading, true) {
             return;
@@ -189,14 +163,17 @@ impl Shell {
                 let sources = work.shelf.note_sources(list.apps.iter().filter_map(|l| Some((l.app.id.clone(), l.again.clone()?))));
                 (list, sources)
             },
-            |this, (list, sources), cx| {
+            move |this, (list, sources), cx| {
                 this.sources = Arc::new(sources);
                 this.is_reading = false;
                 this.apps.is_read = true;
                 this.apps.problem = (!list.complete).then(|| "Windows did not let OCD read everything. Read the list again in a moment.".into());
                 // What was measured before is better than an estimate.
-                let sizes: HashMap<&String, u64> = this.apps.all.iter().filter_map(|a| Some((&a.id, a.size?))).collect();
-                let apps = list.apps.iter().map(|l| engine::App { size: sizes.get(&l.app.id).copied().or(l.app.size), ..l.app.clone() });
+                let before: HashMap<&String, &engine::App> = this.apps.all.iter().map(|a| (&a.id, a)).collect();
+                let apps = list.apps.iter().map(|l| {
+                    let old = before.get(&l.app.id);
+                    engine::App { size: old.and_then(|o| o.size).or(l.app.size), data: old.and_then(|o| o.data), ..l.app.clone() }
+                });
                 this.apps.all = Rc::new(apps.collect());
                 this.listed = Arc::new(list.apps);
                 let is_there = |id: &String| this.listed.iter().any(|l| l.app.id == *id);
@@ -218,21 +195,32 @@ impl Shell {
                 let apps = this.listed.clone();
                 this.work_on(
                     cx,
-                    move |work, tell| read_sizes(&apps, work, tell),
-                    |this, sizes: HashMap<String, u64>, cx| {
-                        let apps = this.apps.all.iter().map(|a| engine::App { size: sizes.get(&a.id).copied().or(a.size), ..a.clone() });
-                        this.apps.all = Rc::new(apps.collect());
+                    move |work, tell| work.count(&apps, anew, tell),
+                    |this, counted, cx| {
+                        match counted {
+                            Counted::Programs(new) => this.change_apps(|a| a.size = new.get(&a.id).copied().or(a.size)),
+                            Counted::Data(new) => this.change_apps(|a| a.data = new.get(&a.id).copied().or(a.data)),
+                            Counted::AllPrograms => {
+                                this.apps.is_measured = true;
+                                this.look_if_due(cx);
+                            }
+                        }
                         cx.notify();
                     },
-                    |this, (), cx| {
-                        this.apps.is_measured = true;
-                        this.look_if_due(cx);
+                    |this, is_complete, cx| {
+                        this.apps.is_data_measured |= is_complete;
                         cx.notify();
                     },
                 );
                 cx.notify();
             },
         );
+    }
+
+    fn change_apps(&mut self, change: impl Fn(&mut engine::App)) {
+        let mut apps = self.apps.all.to_vec();
+        apps.iter_mut().for_each(change);
+        self.apps.all = Rc::new(apps);
     }
 
     /// Reads what waits for an answer, and the history.
@@ -280,6 +268,10 @@ impl Shell {
             },
             |this, found, cx| {
                 // The user may have chosen another one in the meantime.
+                if let Some((id, found, _)) = &found {
+                    // The list must not say something else than the pane.
+                    this.change_apps(|a| a.data = if a.id == *id { Some(found.data) } else { a.data });
+                }
                 if let Some((id, found, came_along)) = found
                     && let Some(open) = this.apps.open.as_mut().filter(|o| o.id == id)
                 {
@@ -383,6 +375,7 @@ impl Shell {
             move |this, result, cx| {
                 this.is_resetting = false;
                 this.read_kept(cx);
+                this.read_apps(cx);
                 match result {
                     Err(why) => this.tell(false, format!("{name} was not reset"), sentence(&why), cx),
                     Ok(done) if done.stayed.is_empty() => this.tell(true, format!("{name} starts like new"), format!("{} moved away. Undo in the history brings it back.", words::size(done.bytes)), cx),
@@ -406,6 +399,7 @@ impl Shell {
         add("Installed", app.installed.map(|d| d.long()));
         add("Last used", app.used.map(|d| d.ago()));
         add("Size", app.size.map(words::size));
+        add("Settings and data", app.data.map(words::data));
         add("Folder", self.find(id).and_then(|l| folder_of(&l.installed)).map(|f| f.to_string()));
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\r\n")));
         self.show_over(None, cx);
@@ -786,6 +780,7 @@ impl Shell {
             move |this, (failed, stayed), cx| {
                 this.is_undoing = false;
                 this.read_kept(cx);
+                this.read_apps(cx);
                 match (&failed, stayed.as_slice()) {
                     (Some(why), _) => this.tell(false, "It could not be undone", why.clone(), cx),
                     (None, []) => this.tell(true, back, "Everything is where it was before.", cx),

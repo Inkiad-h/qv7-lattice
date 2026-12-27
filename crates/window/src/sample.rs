@@ -44,6 +44,23 @@ const APPS: [Made; 12] = [
     ("Quill Notes", "Quill Works", Origin::Preinstalled, (2026, 9, 28), 96.2, (2026, 12, 24), (0xFFB938, 0xE08A00, glyphs::EDIT)),
 ];
 
+/// In MB, what they keep outside of their own folder.
+fn data(name: &str) -> f64 {
+    match name {
+        "Cobalt Sync" => 64.2,
+        "Drift Racer" => 512.6,
+        "Ember Chat" => 1331.2,
+        "Forge Code" => 846.9,
+        "Harbor Mail" => 238.1,
+        "Lumen Player" => 3.4,
+        "Nimbus Recorder" => 128.4,
+        "Orbit 3D" => 22.7,
+        "Palette Studio" => 694.3,
+        "Quill Notes" => 11.8,
+        _ => 0.,
+    }
+}
+
 fn drawn((from, to, glyph): (u32, u32, Glyph)) -> Logo {
     Logo::Drawn { from, to, glyph }
 }
@@ -58,6 +75,7 @@ fn fill(shell: &mut Shell) {
         installed: Some(day(installed.0, installed.1, installed.2)),
         used: Some(day(used.0, used.1, used.2)),
         size: Some(mb(*size)),
+        data: Some(mb(data(name))),
         loss: match *name {
             "Harbor Mail" => Some("Added by the maker of the PC. Nothing in Windows needs it.".into()),
             "Quill Notes" => Some("Notes that are saved only on this PC would go too.".into()),
@@ -335,7 +353,7 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
             (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
         }
         "04" => {
-            let apps = shell.apps.all.iter().enumerate().map(|(i, a)| App { size: a.size.filter(|_| i < 3), ..a.clone() });
+            let apps = shell.apps.all.iter().enumerate().map(|(i, a)| App { size: a.size.filter(|_| i < 3), data: None, ..a.clone() });
             shell.apps.all = Rc::new(apps.collect());
         }
         "06" => {

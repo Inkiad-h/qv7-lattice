@@ -76,6 +76,7 @@ impl Work {
         let removed = self.move_away(&known, &wanted, again, &size);
         told("moved");
         self.read_anew();
+        self.forget_data(&app.app.id);
         if removed.gone == 0 {
             return Err(removed.stayed.first().map_or_else(|| "Nothing could be moved away.".into(), |(_, p)| p.sentence()));
         }

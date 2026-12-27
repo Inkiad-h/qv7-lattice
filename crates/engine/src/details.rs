@@ -186,20 +186,24 @@ pub fn known_of<'a>(pc: &'a Pc, id: &str) -> Option<&'a Known> {
     pc.apps.iter().find(|k| k.installed.app.id == id)
 }
 
-/// What this app does and keeps on this PC.
-pub fn read(app: &Listed, all: &[Listed], pc: &Pc, mut known: Known) -> Details {
-    pc.complete(&mut known);
+/// How much the app keeps outside of its own folder.
+pub fn data_of(app: &Listed, pc: &Pc, known: &Known, stop: &(dyn Fn() -> bool + Sync)) -> u64 {
     let is_data = |f: &&win::Found| {
         let is_outside = f.item.path().is_some_and(|p| !app.installed.app.folders.iter().any(|o| p.is_same_or_inside(o)));
         is_outside && matches!(f.kind, Kind::Settings | Kind::Cache | Kind::Log) && f.verdict.rating <= Rating::CheckFirst
     };
-    let found = pc.check(&known, &|| false);
+    pc.check(known, stop).iter().filter(is_data).map(|f| f.size.bytes).sum()
+}
+
+/// What this app does and keeps on this PC.
+pub fn read(app: &Listed, all: &[Listed], pc: &Pc, mut known: Known) -> Details {
+    pc.complete(&mut known);
     let own = |target: &WinPath| app.installed.app.folders.iter().any(|f| target.is_same_or_inside(f));
     let mut services: Vec<(String, bool)> = pc.registrations.iter().filter(|r| own(&r.target)).filter_map(|r| if let Item::Service(name) = &r.item { service(name) } else { None }).collect();
     services.sort();
     services.dedup();
     Details {
-        data: found.iter().filter(is_data).map(|f| f.size.bytes).sum(),
+        data: data_of(app, pc, &known, &|| false),
         starts: starts(app, &pc.registrations),
         services,
         came_along: came_along(app, all, pc, &known),

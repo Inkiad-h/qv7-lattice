@@ -26,7 +26,7 @@ impl Shell {
                 }
                 self.find_text(cx);
             }
-            ("f5", false, false, false) => self.read_apps(cx),
+            ("f5", false, false, false) => self.read_apps_and_count(true, cx),
             ("left", false, true, false) => self.go_back(cx),
             ("escape", false, false, false) if self.route == Route::Apps && self.apps.is_choosing => self.choose_several(false, cx),
             _ if is_writing => {}

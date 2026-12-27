@@ -81,12 +81,22 @@ impl Past {
     }
 }
 
-/// The size of an app, as long as it is the same version.
+/// The size of an app or of its data, as long as it is the same version.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Measured {
     pub version: String,
     pub changed: u64,
     pub bytes: u64,
+    /// When it was counted, in seconds since 1970.
+    #[serde(default)]
+    pub at: u64,
+}
+
+impl Measured {
+    /// Apps grow without an update too, such as a game with new mods.
+    pub fn is_old(&self, now: u64) -> bool {
+        now.checked_sub(self.at).is_none_or(|age| age > 3 * 86_400)
+    }
 }
 
 /// Where the large window was. All of it in points, not in real pixels.
@@ -192,13 +202,13 @@ impl Shelf {
         _ = self.save("window.json", place);
     }
 
-    pub fn sizes(&self) -> HashMap<String, Measured> {
-        self.read("sizes.json").unwrap_or_default()
+    pub fn measured(&self, file: &str) -> HashMap<String, Measured> {
+        self.read(file).unwrap_or_default()
     }
 
     /// Only what makes the next start faster, so a failure does not matter.
-    pub fn save_sizes(&self, sizes: &HashMap<String, Measured>) {
-        _ = self.save("sizes.json", sizes);
+    pub fn save_measured(&self, file: &str, sizes: &HashMap<String, Measured>) {
+        _ = self.save(file, sizes);
     }
 
     /// Where apps came from, by their id. Winget forgets them together with the app,

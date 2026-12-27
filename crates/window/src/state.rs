@@ -45,6 +45,8 @@ pub struct Apps {
     pub is_read: bool,
     /// All sizes are known that can be known.
     pub is_measured: bool,
+    /// The same for what the apps keep elsewhere.
+    pub is_data_measured: bool,
     /// What went wrong with the last reading.
     pub problem: Option<SharedString>,
     /// By the app's id, also for apps that are gone.

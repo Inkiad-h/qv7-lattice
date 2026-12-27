@@ -22,6 +22,7 @@ enum Column {
     Installed,
     Used,
     Size,
+    Data,
 }
 
 impl Column {
@@ -29,9 +30,14 @@ impl Column {
         let drawn = match self {
             Column::Source => 112.,
             Column::Installed | Column::Used => 112.,
-            Column::Size => 96.,
+            Column::Size | Column::Data => 96.,
         };
         drawn * look::growth()
+    }
+
+    /// Numbers stand below each other on the right.
+    fn is_amount(self) -> bool {
+        matches!(self, Column::Size | Column::Data)
     }
 
     fn head(self) -> (&'static str, Order) {
@@ -40,6 +46,7 @@ impl Column {
             Column::Installed => ("Installed", Order::Installed),
             Column::Used => ("Last used", Order::Used),
             Column::Size => ("Size", Order::Size),
+            Column::Data => ("Data", Order::Data),
         }
     }
 
@@ -49,6 +56,7 @@ impl Column {
             Column::Installed => app.installed.map(|d| d.short()).unwrap_or_default(),
             Column::Used => app.used.map(|d| d.ago()).unwrap_or_default(),
             Column::Size => app.size.map(words::size).unwrap_or_default(),
+            Column::Data => app.data.map(words::data).unwrap_or_default(),
         }
     }
 }
@@ -56,18 +64,24 @@ impl Column {
 /// How a screen reader reads a row.
 fn spoken(app: &Installed) -> SharedString {
     let size = app.size.map(words::size);
+    let data = app.data.filter(|b| *b > 0).map(|b| format!("{} of data", words::size(b)));
     let day = app.installed.map(|d| format!("installed {}", d.long()));
-    let parts = [Some(app.name.clone()), Some(app.maker.clone()).filter(|m| !m.is_empty()), Some(app.origin.name().into()), day, size];
+    let parts = [Some(app.name.clone()), Some(app.maker.clone()).filter(|m| !m.is_empty()), Some(app.origin.name().into()), day, size, data];
     parts.into_iter().flatten().collect::<Vec<_>>().join(", ").into()
 }
 
-fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], is_measured: bool, cx: &App) -> AnyElement {
+fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], is_counted: (bool, bool), cx: &App) -> AnyElement {
     let cell = |column: &Column| {
         let base = div().w(px(column.width())).flex_none().truncate().quietly(cx);
-        let base = if *column == Column::Size { base.text_right() } else { base };
+        let base = if column.is_amount() { base.text_right() } else { base };
+        let is_coming = match column {
+            Column::Size => app.size.is_none() && !is_counted.0,
+            Column::Data => app.data.is_none() && !is_counted.1,
+            _ => false,
+        };
         match column {
             // A grey block says that the size is still coming.
-            Column::Size if app.size.is_none() && !is_measured => base.flex().justify_end().child(
+            _ if is_coming => base.flex().justify_end().child(
                 div().w(px(56.)).h(px(12.)).rounded(px(4.)).bg(color(keys::CONTROL_FILL_COLOR_SECONDARY_BRUSH, cx)),
             ),
             _ => base.child(column.text(app)),
@@ -158,7 +172,7 @@ impl Shell {
                 MenuFlyoutItem::new("Read the list again")
                     .icon(glyphs::REFRESH)
                     .keyboard_accelerator_text("F5")
-                    .on_click(move |_, cx| again.update(cx, |this, cx| this.read_apps(cx))),
+                    .on_click(move |_, cx| again.update(cx, |this, cx| this.read_apps_and_count(true, cx))),
             )
             .target(|flyout, _, _| {
                 let flyout = flyout.clone();
@@ -226,7 +240,7 @@ impl Shell {
         } else {
             self.apps.order = order;
             // Big and new first, that is what people look for.
-            self.apps.backwards = matches!(order, Order::Size | Order::Installed);
+            self.apps.backwards = matches!(order, Order::Size | Order::Data | Order::Installed);
         }
         cx.notify();
     }
@@ -259,15 +273,20 @@ impl Shell {
         for column in columns {
             let (name, by) = column.head();
             let cell = div().w(px(column.width())).flex_none().flex();
-            let cell = if *column == Column::Size { cell.justify_end().mr(px(-8.)).ml(px(8.)) } else { cell.ml(px(-8.)).mr(px(8.)) };
-            line = line.child(cell.child(head(name, by, cx)));
+            let cell = if column.is_amount() { cell.justify_end().mr(px(-8.)).ml(px(8.)) } else { cell.ml(px(-8.)).mr(px(8.)) };
+            let cell = cell.child(head(name, by, cx));
+            line = if *column == Column::Data {
+                line.child(cell.id("data-head").tool_tip("data-about", ToolTip::new("Settings, sign-ins, cache and other files outside of the app's own folder")))
+            } else {
+                line.child(cell)
+            };
         }
         line
     }
 
     fn list(&self, shown: Rc<Vec<Installed>>, columns: Vec<Column>, cx: &mut Context<Self>) -> AnyElement {
         let (names, rows) = (shown.clone(), shown.clone());
-        let (logos, is_measured) = (Rc::new(self.apps.logos.clone()), self.apps.is_measured);
+        let (logos, is_counted) = (Rc::new(self.apps.logos.clone()), (self.apps.is_measured, self.apps.is_data_measured));
         let this = cx.entity();
         let is_marked = |a: &Installed| {
             if self.apps.is_choosing { self.apps.picked.contains(&a.id) } else { self.apps.open.as_ref().is_some_and(|o| o.id == a.id) }
@@ -275,7 +294,7 @@ impl Shell {
         let selected: Vec<usize> = (0..shown.len()).filter(|i| is_marked(&shown[*i])).collect();
         let list = ListView::new("apps", shown.len(), move |i, _, cx| {
             // The list can be shorter than what is still being drawn.
-            rows.get(i).map_or_else(|| div().into_any_element(), |app| row(app, logos.get(&app.id), &columns, is_measured, cx))
+            rows.get(i).map_or_else(|| div().into_any_element(), |app| row(app, logos.get(&app.id), &columns, is_counted, cx))
         })
         .item_label(move |i| names.get(i).map(spoken).unwrap_or_default())
         .accessibility_label("Installed apps")
@@ -373,6 +392,11 @@ impl Shell {
         }
         if width == Width::Narrow {
             columns.retain(|c| *c == Column::Size);
+        }
+        // Beside the pane there is no room, and the pane says it too.
+        let room = if width == Width::Wide { 1080. } else { 760. };
+        if !has_pane && f32::from(window.viewport_size().width) / look::growth() >= room {
+            columns.push(Column::Data);
         }
         let tools = self.tools(&shown, has_pane, window, cx);
         let is_tight = width == Width::Narrow;

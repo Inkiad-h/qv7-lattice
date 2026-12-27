@@ -3,6 +3,7 @@
 pub mod admin;
 pub mod app;
 pub mod carry;
+pub mod count;
 pub mod details;
 mod games;
 pub mod keep;

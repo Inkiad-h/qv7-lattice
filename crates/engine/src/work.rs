@@ -13,7 +13,7 @@ use remove::{Home, Options, Outcome, Problem, Scope};
 use rules::Item;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use win::wait::OnlyOne;
@@ -100,10 +100,13 @@ pub struct Work {
     /// Held by whoever writes the records of the apps.
     noting: Mutex<()>,
     /// An uninstall goes on, and the records of the other apps can wait.
-    is_busy: AtomicBool,
+    pub(crate) is_busy: AtomicBool,
+    /// The number of the newest count of all apps. Older ones stop.
+    pub(crate) counting: AtomicU64,
+    pub(crate) one_counts: Mutex<()>,
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
@@ -117,7 +120,7 @@ impl Work {
         let folders = Folders::find();
         let home = Home::usual(&folders, catcher::NAME)?;
         let folder = Store::usual_folder()?;
-        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default(), look: Mutex::default(), recent: Arc::default(), noting: Mutex::default(), is_busy: AtomicBool::new(false) })
+        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default(), look: Mutex::default(), recent: Arc::default(), noting: Mutex::default(), is_busy: AtomicBool::new(false), counting: AtomicU64::new(0), one_counts: Mutex::default() })
     }
 
     /// Then no helper is needed.
@@ -132,7 +135,7 @@ impl Work {
 
     /// This PC, not older than a few minutes. Good for showing something and for
     /// noting what an app uses, but not for deciding what may go.
-    fn recent_pc(&self) -> Arc<Pc> {
+    pub(crate) fn recent_pc(&self) -> Arc<Pc> {
         let mut recent = lock(&self.recent);
         if let Some((at, pc)) = recent.as_ref()
             && at.elapsed() < RECENT
@@ -558,6 +561,9 @@ impl Work {
             take(remove::undo_in(&self.home, &self.folders, number, &[Scope::User]))?;
         }
         self.read_anew();
+        if let Some(past) = self.past(number) {
+            self.forget_data(&past.app_id);
+        }
         if !is_any {
             return Err(Problem::Gone);
         }
