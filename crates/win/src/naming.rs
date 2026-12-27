@@ -84,7 +84,12 @@ pub fn names_of(app: &App) -> (Vec<String>, Vec<String>) {
             let stem = program.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let (product, company) = crate::version::names(&program);
             // Apps bring programs of others too, such as ffmpeg.
-            let fits = |name: &str| !is_general(name) && app_letters.contains(&letters(name));
+            // "Foo 4" belongs to "Foo Studio 4".
+            let begins = |name: &str| {
+                let plain = letters(&rules::name_without_version(name));
+                plain.chars().count() >= 5 && !is_general(&plain) && app_letters.starts_with(&plain)
+            };
+            let fits = |name: &str| !is_general(name) && (app_letters.contains(&letters(name)) || begins(name));
             if !fits(&product) && !same_name(&stem, &app.name) {
                 continue;
             }
@@ -127,7 +132,7 @@ impl DataPlaces {
             out.temporary.extend(list_files(root).into_iter().map(Item::File));
         }
         // Shown as the user's own files, and never ticked.
-        out.folders.extend(places.user_content.iter().filter(|f| ["Documents", "Saved Games"].contains(&f.name())).flat_map(list_folders));
+        out.folders.extend(places.user_content.iter().filter(|f| ["Documents", "Saved Games", "Pictures", "Videos", "Music"].contains(&f.name())).flat_map(list_folders));
         out.files.extend(places.app_data.iter().flat_map(list_files));
         // Where programs kept their settings before there was a registry.
         out.files.extend(places.windows.iter().flat_map(list_files).filter(|f| f.key().ends_with(".INI")));
@@ -352,7 +357,7 @@ mod tests {
 
     #[test]
     fn beginnings_of_names() {
-        for name in ["Krita-crashes", "KritaCache", "krita_tmp", "Krita 5 backup"] {
+        for name in ["Krita-crashes", "KritaCache", "krita_tmp", "Krita 5 backup", "krita_screenshots"] {
             assert!(begins_with(name, "Krita (x64) 5.3"), "{name}");
         }
         for name in ["Krita", "kritadisplay", "KRITAX", "My Krita", "Kri", "", "Krita Helper", "KritaBrushes", "krita-cache-foo"] {

@@ -2,11 +2,12 @@
 /// proof for its exact path.
 const GENERAL: &[&str] = &[
     "app", "apps", "application", "applications", "assets", "backup", "bin", "browser", "cache", "client", "common",
-    "config", "crashes", "crashpad", "data", "default", "desktop", "dev", "download", "downloads", "electron", "files",
+    "captures", "config", "crashes", "crashpad", "data", "default", "desktop", "dev", "download", "downloads", "electron", "files",
     "game", "games", "install", "installer", "java", "launcher", "lib", "local", "log", "logs", "main", "manager",
-    "music", "node", "photos", "player", "plugins", "profile", "profiles", "program", "programs", "python", "runtime",
+    "music", "node", "photos", "pictures", "player", "plugins", "profile", "profiles", "program", "programs", "python",
+    "recordings", "runtime", "screenshots",
     "server", "service", "settings", "setup", "shared", "software", "system", "temp", "test", "tmp", "tool", "tools",
-    "uninstall", "uninstaller", "update", "updater", "updates", "user", "users", "video", "web", "windows",
+    "uninstall", "uninstaller", "update", "updater", "updates", "user", "users", "video", "videos", "web", "windows",
 ];
 
 fn letters(name: &str) -> String {
