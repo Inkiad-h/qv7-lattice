@@ -163,9 +163,13 @@ fn give_rights(task: &IRegisteredTask, wanted: &str) {
     if !has_folders && let Some(rest) = own.strip_prefix("D:(") {
         own = format!("D:P({rest}");
     }
-    let ends_with_own = wanted.rfind('(').is_some_and(|at| !has_folders || wanted.rfind(";ID;").is_some_and(|folder| folder < at));
-    let but_last = own.rfind('(').filter(|_| ends_with_own).map_or(own.as_str(), |at| &own[..at]);
-    let ways = [(but_last, 0), (own.as_str(), TASK_DONT_ADD_PRINCIPAL_ACE.0), (own.as_str(), 0)];
+    // It is left out only where it is surely the one Windows adds: without the entry
+    // that lets us in, there would be no second try.
+    let adds_one = wanted.starts_with("D:(") && wanted.rfind('(').is_some_and(|at| {
+        wanted[at..].starts_with("(A;;FR;;;") && (!has_folders || wanted.rfind(";ID;").is_some_and(|folder| folder < at))
+    });
+    let but_last = own.rfind('(').filter(|_| adds_one).map_or(own.as_str(), |at| &own[..at]);
+    let ways = [(own.as_str(), TASK_DONT_ADD_PRINCIPAL_ACE.0), (but_last, 0)];
     let is_right = || now() == wanted;
     if is_right() || ways.iter().filter(|(rights, _)| rights.contains('(')).any(|(rights, how)| {
         set(rights, *how);
