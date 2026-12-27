@@ -23,7 +23,9 @@ jobs:
         run: |
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq "window" }).version
           New-Item -ItemType Directory out, out\portable | Out-Null
-          Copy-Item target\release\ocd-window.exe, target\release\ocd-catcher.exe, target\release\ocd-admin.exe, LICENSE out\portable
+          Copy-Item target\release\ocd-window.exe, target\release\ocd-catcher.exe, target\release\ocd-admin.exe, target\release\Microsoft.Management.Deployment.winmd, LICENSE out\portable
+          python setup\licences.py out\portable\THIRD-PARTY.txt
+          if ($LASTEXITCODE) { exit 1 }
           choco install innosetup --no-progress --yes | Select-Object -Last 3
           $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\iscc.exe", "$env:ProgramFiles\Inno Setup*\iscc.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
           & $iscc /Qp "/DVersion=$version" "/DFrom=$PWD\out\portable" "/O$PWD\out" setup\ocd.iss

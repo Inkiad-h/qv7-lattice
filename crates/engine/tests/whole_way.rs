@@ -104,6 +104,13 @@ fn plant(path: &Path) -> PathBuf {
     path.join("left.dat")
 }
 
+/// Winget answers only a program that has this beside it.
+fn bring_description() {
+    const FILE: &str = "Microsoft.Management.Deployment.winmd";
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../winget/describes").join(FILE);
+    std::fs::copy(from, std::env::current_exe().unwrap().with_file_name(FILE)).unwrap();
+}
+
 /// The helper is looked for beside this program.
 fn bring_helper() {
     let helper = std::env::var("OCD_ADMIN").unwrap();
@@ -184,6 +191,7 @@ fn older_apps() {
 #[test]
 #[ignore]
 fn the_whole_way() {
+    bring_description();
     assert!(is_throw_away_machine(), "this would install and remove apps");
     bring_helper();
     APPS.iter().for_each(|id| install(id));
@@ -273,6 +281,7 @@ fn the_whole_way() {
 #[test]
 #[ignore]
 fn newer_and_like_new() {
+    bring_description();
     assert!(is_throw_away_machine(), "this installs apps");
     let never = AtomicBool::new(false);
     let work = Work::new().expect("a user");

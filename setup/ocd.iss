@@ -43,7 +43,10 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Source: "{#From}\ocd-window.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#From}\ocd-catcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#From}\ocd-admin.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Without it, Windows cannot pass our questions on to winget.
+Source: "{#From}\Microsoft.Management.Deployment.winmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "{#From}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\ocd-window.exe"

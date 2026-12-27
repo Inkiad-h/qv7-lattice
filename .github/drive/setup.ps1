@@ -3,9 +3,16 @@
 $W = "ocd-window"
 $places = "$env:ProgramFiles\OCD", "$env:LOCALAPPDATA\OCD", "$env:ProgramData\OCD", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\OCD.lnk"
 $bad = 0
+# Start-Process -Wait also waits for programs that it has started, and the catcher
+# that the installer starts again stays.
+function Run-It($program, $words) {
+    $one = [Diagnostics.Process]::Start((Resolve-Path $program).Path, $words)
+    if (-not $one.WaitForExit(120000)) { Snap "hangs"; throw "$program does not end" }
+    Say "$(Split-Path $program -Leaf) ended with $($one.ExitCode)"
+}
 function Check($what, $is) { if ($is) { Say "ok: $what" } else { Say "WRONG: $what"; $script:bad++ } }
 try {
-    Start-Process out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$PWD\install.log" -Wait
+    Run-It out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$PWD\install.log"
     Check "it is installed" (Test-Path "$env:ProgramFiles\OCD\ocd-window.exe")
     Check "it is in the Start menu" (Test-Path $places[3])
     $own = Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq "OCD"
@@ -18,13 +25,13 @@ try {
     Snap "1-apps"
     Get-Process ocd-* | ForEach-Object { Say "$($_.Name): $([int]($_.WorkingSet64 / 1MB)) MB, private $([int]($_.PrivateMemorySize64 / 1MB)) MB, $([math]::Round($_.TotalProcessorTime.TotalSeconds, 1)) s of processor time" }
     # An update while everything is open.
-    Start-Process out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+    Run-It out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
     Start-Sleep 2
     Check "the catcher goes on after an update" (Get-Process ocd-catcher -ErrorAction SilentlyContinue)
     # The window is open, and the background program notes the apps right now.
     Start-Process "$env:ProgramFiles\OCD\ocd-window.exe"
     Find-It $W "^Apps$" 20 | Out-Null
-    Start-Process "$env:ProgramFiles\OCD\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+    Run-It "$env:ProgramFiles\OCD\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
     Wait-Until "its uninstaller is done" 30 { -not (Get-Process _iu* -ErrorAction SilentlyContinue) }
     Start-Sleep 1
     Check "nothing runs any more" (-not (Get-Process ocd-* -ErrorAction SilentlyContinue))

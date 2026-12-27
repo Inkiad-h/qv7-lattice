@@ -10,7 +10,7 @@ use com::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CLSCTX_ALLOW_LOWER_TRUST_REGISTRATION, CLSCTX_LOCAL_SERVER, CoCreateInstance, CoIncrementMTAUsage};
-use windows_core::{GUID, HRESULT, HSTRING, Interface, RuntimeType};
+use windows_core::{GUID, HRESULT, HSTRING, IUnknown, Interface, RuntimeType};
 use windows_future::{AsyncStatus, IAsyncOperation, IAsyncOperationWithProgress};
 
 // Winget runs in a program of its own, where its classes have these numbers.
@@ -21,6 +21,8 @@ const INSTALL: GUID = GUID::from_u128(0x1095F097_EB96_453B_B4E6_1613637F3B14);
 const FILTER: GUID = GUID::from_u128(0xD02C9DAF_99DC_429C_B503_4E504E4AB000);
 
 const NOT_HERE: &str = "Winget is not on this PC. It comes with App Installer from the Microsoft Store.";
+/// Its description must lie beside this program, see `build.rs`.
+const NOT_WHOLE: &str = "A file of this program is missing. Please install it again.";
 const NO_ANSWER: &str = "Winget does not answer. Please try it again later.";
 /// The list of all packages is loaded from the internet now and then.
 const LONGEST_LOOK: Duration = Duration::from_secs(120);
@@ -112,7 +114,12 @@ impl Winget {
         static READY: std::sync::Once = std::sync::Once::new();
         READY.call_once(|| _ = unsafe { CoIncrementMTAUsage() });
         let is_missing = |e: &windows_core::Error| matches!(e.code().0 as u32, 0x8004_0154 | 0x8007_3D54);
-        make(&MANAGER).map(|manager| Winget { manager }).map_err(|e| if is_missing(&e) { NOT_HERE.into() } else { sentence(&e) })
+        make(&MANAGER).map(|manager| Winget { manager }).map_err(|e| match is_missing(&e) {
+            // Winget is there, but Windows does not know how to pass our calls on.
+            true if make::<IUnknown>(&MANAGER).is_ok() => NOT_WHOLE.into(),
+            true => NOT_HERE.into(),
+            false => sentence(&e),
+        })
     }
 
     /// The installed apps and winget's own packages, joined.

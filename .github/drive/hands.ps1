@@ -98,6 +98,6 @@ function Install($id) {
 # The programs beside each other, as after an installation.
 function Put-Together {
     New-Item -ItemType Directory -Force C:\OCD-test | Out-Null
-    Copy-Item "$env:GITHUB_WORKSPACE\target\debug\ocd-*.exe" C:\OCD-test
+    Copy-Item "$env:GITHUB_WORKSPACE\target\debug\ocd-*.exe", "$env:GITHUB_WORKSPACE\target\debug\*.winmd" C:\OCD-test
     Set-Location C:\OCD-test
 }

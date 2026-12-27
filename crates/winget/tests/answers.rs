@@ -8,6 +8,9 @@ use windows_core::{GUID, IUnknown};
 #[test]
 #[ignore]
 fn it_answers() {
+    const FILE: &str = "Microsoft.Management.Deployment.winmd";
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("describes").join(FILE);
+    println!("{:?}", std::fs::copy(from, std::env::current_exe().unwrap().with_file_name(FILE)));
     const MANAGER: GUID = GUID::from_u128(0xC53A4F16_787E_42A4_B304_29EFFB4BF597);
     // SAFETY: plain calls.
     unsafe {
