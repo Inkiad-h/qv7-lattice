@@ -196,7 +196,9 @@ impl Pc {
         let mut folders: Vec<WinPath> = self.data.folders.iter().cloned().chain(started).chain(arrived).collect();
         folders.sort();
         folders.dedup();
-        folders.retain(|f| !is_in(&app.folders, f) && !self.world.others(app).any(|o| is_in(&o.folders, f)) && is_new(f));
+        // Telling the others apart takes long, so only once and not for every folder.
+        let of_others: Vec<&App> = self.world.others(app).collect();
+        folders.retain(|f| !is_in(&app.folders, f) && !of_others.iter().any(|o| is_in(&o.folders, f)) && is_new(f));
         let holds_makers = |folder: &WinPath| {
             let programs = self.seen.sample(folder);
             let mut said = programs.iter().filter_map(|p| is_makers(p)).peekable();

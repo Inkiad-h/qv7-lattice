@@ -144,11 +144,14 @@ mod tests {
     }
 
     #[test]
-    fn everything_on_this_pc() {
+    fn some_apps_of_this_pc() {
         let folder = std::env::temp_dir().join(format!("ocd-count-{}", std::process::id()));
         let mut work = Work::new().unwrap();
         work.shelf = crate::keep::Shelf::at(folder.clone());
-        let apps = crate::List::read().apps;
+        // Very large ones would take minutes on a slow disk.
+        let mut apps = crate::List::read().apps;
+        apps.retain(|a| a.app.size.is_some_and(|s| s < 200 << 20));
+        apps.truncate(20);
         let run = |anew| {
             let (begin, programs, news) = (Instant::now(), std::cell::Cell::new(0), std::cell::RefCell::new(Sizes::new()));
             let done = work.count(&apps, anew, &|c| match c {
@@ -161,21 +164,6 @@ mod tests {
             news.into_inner()
         };
         let first = run(false);
-        let pc = work.recent_pc();
-        for round in 0..2 {
-            let mut slow = Vec::new();
-            for app in &apps {
-                let Some(mut known) = details::known_of(&pc, &app.app.id).cloned() else { continue };
-                let at = Instant::now();
-                pc.complete(&mut known);
-                let completed = at.elapsed().as_millis();
-                let found = pc.check(&known, &|| false);
-                slow.push((at.elapsed().as_millis(), completed, found.len(), app.app.name.clone()));
-            }
-            slow.sort_by_key(|s| std::cmp::Reverse(s.0));
-            println!("round {round}: {} ms, completing {} ms", slow.iter().map(|s| s.0).sum::<u128>(), slow.iter().map(|s| s.1).sum::<u128>());
-            slow.iter().take(12).for_each(|s| println!("  {s:?}"));
-        }
         assert!(!first.is_empty());
         let again = run(false);
         assert_eq!(first, again);

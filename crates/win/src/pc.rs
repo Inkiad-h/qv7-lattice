@@ -369,59 +369,37 @@ impl Pc {
     /// `known` must come from before the uninstall.
     pub fn check(&self, known: &Known, stop: &(dyn Fn() -> bool + Sync)) -> Vec<Found> {
         let mut known = known.clone();
-        let t0 = Instant::now();
-        let mut marks: Vec<(String, u128)> = vec![];
-        let mut mark = |what: &str| marks.push((what.to_string(), t0.elapsed().as_millis()));
         known.complete(&self.folders);
-        mark("known.complete(&self.folders);");
         let (known, app) = (&known, &known.installed.app);
         let mut signs = known.claims.clone();
         let is_stale = self.lead_elsewhere(known);
-        mark("let is_stale = self.lead_elsewhere(known);");
         signs.retain(|c| c.evidence != Evidence::PointsIntoApp || !is_stale.contains(&c.item));
         // Registrations can appear after the record was saved.
         signs.extend(claims::leading_in(&known.installed, &self.folders, &self.registrations));
-        mark("signs.extend(claims::leading_in(&known.insta");
         signs.extend(claims::leading_in(&known.installed, &self.folders, &self.late().tasks));
-        mark("signs.extend(claims::leading_in(&known.insta");
         self.mark_shared(&known.installed, &mut signs);
-        mark("self.mark_shared(&known.installed, &mut sign");
         signs.extend(self.mozilla_updates(&known.ids));
-        mark("signs.extend(self.mozilla_updates(&known.ids");
         signs.extend(naming::by_name(known, &self.folders, &self.data));
-        mark("signs.extend(naming::by_name(known, &self.fo");
         signs.extend(naming::of_arrived(known));
-        mark("signs.extend(naming::of_arrived(known));");
         signs.extend(self.mentioned(known));
-        mark("signs.extend(self.mentioned(known));");
         signs.extend(self.makers_arrived(known));
-        mark("signs.extend(self.makers_arrived(known));");
         signs.extend(self.by_maker(known));
-        mark("signs.extend(self.by_maker(known));");
         signs.extend(self.from_shared_folder(known));
-        mark("signs.extend(self.from_shared_folder(known))");
         signs.extend(self.of_gone_services(known));
-        mark("signs.extend(self.of_gone_services(known));");
         let stated = known.stated.iter().cloned().map(chain::as_item).filter(|i| self.not_anothers(app, i));
         signs.extend(stated.map(|item| Claim { trusted: false, ..Claim::new(item, Evidence::StatedByApp) }));
-        mark("signs.extend(stated.map(|item| Claim { trust");
         if let Source::Desktop { key, .. } = &known.installed.source {
             let numbered = corners::numbered(&self.folders.places, key.name(), &app.version).into_iter();
             signs.extend(numbered.map(|item| Claim { trusted: known.installed.is_machine_wide(), ..Claim::new(item, Evidence::AppId) }));
         }
         let notes = self.notes(known);
-        mark("let notes = self.notes(known);");
         signs.extend(notes.iter().map(|n| Claim::new(n.item.clone(), Evidence::NamedAfterProgram)));
-        mark("signs.extend(notes.iter().map(|n| Claim::new");
         self.only_ours(app, &mut signs);
-        mark("self.only_ours(app, &mut signs);");
 
         let late = self.late();
-        mark("let late = self.late();");
         let registered: HashMap<&Item, &Registration> =
             late.mentions.iter().chain(&notes).chain(&late.tasks).chain(&self.registrations).map(|r| (&r.item, r)).collect();
         let kin = self.kin(known);
-        mark("let kin = self.kin(known);");
         // What is certain leads to more, until nothing new turns up.
         let (mut all, mut seen): (Vec<Claim>, HashSet<Claim>) = Default::default();
         let mut found: BTreeMap<Item, Found> = BTreeMap::new();
@@ -442,21 +420,13 @@ impl Pc {
                 break;
             }
             let seen_now = self.look_at(known, &items, &all, &kin, &registered, stop);
-            mark("look");
             let owned: Vec<Item> = seen_now.iter().filter(|f| f.verdict.owned).map(|f| f.item.clone()).collect();
             found.extend(seen_now.into_iter().map(|f| (f.item.clone(), f)));
             signs = self.follow(known, &owned);
-            mark("follow");
         }
         let mut found: Vec<Found> = found.into_values().collect();
         take_whole(&mut found, &all);
-        mark("take_whole(&mut found, &all);");
-        let out = self.tidy(found);
-        mark("tidy");
-        let mut last = 0;
-        let steps: Vec<String> = marks.iter().filter_map(|(w, at)| { let took = at - last; last = *at; (took > 14).then(|| format!("{took} {w}")) }).collect();
-        println!("CHECK {} {last}: {}", app.name, steps.join(" | "));
-        out
+        self.tidy(found)
     }
 
     /// What led into the app when that was written down, but leads to another
