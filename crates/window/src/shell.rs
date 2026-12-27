@@ -82,7 +82,8 @@ impl Shell {
     }
 
     pub fn width(window: &Window) -> Width {
-        match f32::from(window.viewport_size().width) {
+        // Large text needs the room of a narrower window.
+        match f32::from(window.viewport_size().width) / look::growth() {
             w if w >= 1008. => Width::Wide,
             w if w > 640. => Width::Medium,
             _ => Width::Narrow,

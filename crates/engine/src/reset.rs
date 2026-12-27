@@ -56,13 +56,17 @@ impl Work {
         // The catcher must not take this for an uninstall.
         let _busy = OnlyOne::new(&catcher::busy());
         let at = Instant::now();
+        let told = |what: &str| if std::env::var_os("OCD_TIMES").is_some() { println!("    {what} after {} ms", at.elapsed().as_millis()) };
         let pc = Pc::read();
+        told(&format!("read {:?}", pc.timings));
         let Some(mut known) = crate::details::known_of(&pc, &app.app.id).cloned() else { return Err(format!("{name} is not installed any more.")) };
         self.fill(&mut known);
         pc.complete(&mut known);
         // As if it were gone, because otherwise all of it is in use by the app itself.
         let pc = pc.without(&app.app.id);
+        told("completed");
         let found: Vec<Found> = pc.check(&known, &|| false).into_iter().filter(|f| self.is_of_user(&f.item) && is_data(f, &known, &pc)).collect();
+        told("checked");
         let wanted: Vec<Item> = found.iter().map(|f| f.item.clone()).collect();
         if wanted.is_empty() {
             return Err(format!("{name} keeps nothing that OCD can move away."));
@@ -70,6 +74,7 @@ impl Work {
         self.look_with(at, pc);
         let size = |item: &Item| found.iter().find(|f| f.item == *item).map_or(0, |f| f.size.bytes);
         let removed = self.move_away(&known, &wanted, again, &size);
+        told("moved");
         self.read_anew();
         if removed.gone == 0 {
             return Err(removed.stayed.first().map_or_else(|| "Nothing could be moved away.".into(), |(_, p)| p.sentence()));

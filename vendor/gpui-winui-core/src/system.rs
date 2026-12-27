@@ -113,12 +113,16 @@ mod imp {
             }
             Ok(())
         });
-        if settings.ColorValuesChanged(&handler).is_err() {
+        // OCD: the text size as well.
+        let scale = |settings: &UISettings| settings.TextScaleFactor().map_or(1.0, |s| s as f32);
+        crate::text::set_text_scale(scale(&settings));
+        let follows_size = settings.TextScaleFactorChanged(&handler).is_ok();
+        if settings.ColorValuesChanged(&handler).is_err() && !follows_size {
             return;
         }
         cx.spawn(async move |cx| {
             // The event is raised only while its source is alive.
-            let _settings = settings;
+            let settings = settings;
             loop {
                 poll_fn(|task| {
                     let mut signal = signal.lock().unwrap_or_else(|e| e.into_inner());
@@ -129,7 +133,14 @@ mod imp {
                     Poll::Pending
                 })
                 .await;
-                cx.update(changed);
+                cx.update(|cx| {
+                    let now = scale(&settings);
+                    if now != crate::text::text_scale() {
+                        crate::text::set_text_scale(now);
+                        cx.refresh_windows();
+                    }
+                    changed(cx);
+                });
             }
         })
         .detach();

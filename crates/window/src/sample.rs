@@ -269,7 +269,21 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("57-medium", (800., 700.), false),
     ("58-narrow", (500., 700.), false),
     ("59-narrow-details", (500., 700.), false),
+    // Text as large as Windows' own setting makes it, in percent.
+    ("01-text-150", (1120., 740.), false),
+    ("01-text-225", (1120., 740.), false),
+    ("02-text-225", (1120., 900.), false),
+    ("13-text-225", (1120., 1000.), false),
+    ("18-text-225", (1120., 740.), false),
+    ("21-text-150", (1120., 1000.), false),
+    ("21-text-225", (1120., 1000.), false),
+    ("35-text-225", (1120., 900.), false),
 ];
+
+/// The size of the text in a picture, by the end of its name.
+pub fn text_scale(name: &str) -> f32 {
+    name.split_once("-text-").and_then(|(_, percent)| percent.parse::<f32>().ok()).map_or(1., |p| p / 100.)
+}
 
 /// Puts the window into the state of this drawing.
 pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
@@ -411,7 +425,7 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
 
 /// The small windows, and whether they are dark.
 pub const SMALL_SCREENS: &[(&str, bool)] =
-    &[("40-ask", false), ("40-ask-dark", true), ("41-small-removing", false), ("42-small-done", false), ("43-small-stayed", false), ("44-small-several", false)];
+    &[("40-ask", false), ("40-ask-dark", true), ("41-small-removing", false), ("42-small-done", false), ("43-small-stayed", false), ("44-small-several", false), ("40-text-225", false), ("44-text-225", false)];
 
 pub fn show_small(name: &str, small: &mut Small) {
     let until = day(2027, 1, 26);

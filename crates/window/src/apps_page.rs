@@ -26,11 +26,12 @@ enum Column {
 
 impl Column {
     fn width(self) -> f32 {
-        match self {
+        let drawn = match self {
             Column::Source => 112.,
             Column::Installed | Column::Used => 112.,
             Column::Size => 96.,
-        }
+        };
+        drawn * look::growth()
     }
 
     fn head(self) -> (&'static str, Order) {
@@ -74,7 +75,7 @@ fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], is_mea
     };
     let maker = look::font(div(), TypeRamp::Caption, cx).truncate().text_color(quiet(cx)).child(app.maker.clone());
     div()
-        .h(px(56.))
+        .h(look::tall(56., 2.))
         .w_full()
         .flex()
         .items_center()
@@ -252,7 +253,7 @@ impl Shell {
                 .on_click(move |_, _, cx| this.update(cx, |this, cx| this.sort_by(by, cx)))
         };
         let boxes = if self.apps.is_choosing { 36. } else { 0. };
-        let mut line = div().h(px(32.)).flex_none().flex().items_center().gap(px(16.)).px(px(16.)).child(
+        let mut line = div().h(look::tall(32., 1.)).flex_none().flex().items_center().gap(px(16.)).px(px(16.)).child(
             div().flex_1().min_w_0().flex().ml(px(boxes - 8.)).child(head("Name", Order::Name, cx)),
         );
         for column in columns {
@@ -427,7 +428,7 @@ impl Shell {
         let name = div().child(look::subtitle(app.name.clone(), cx)).when(!about.is_empty(), |d| d.child(body(about, cx).text_color(quiet(cx))));
 
         let fact = |name: &'static str, value: String| {
-            div().id(name).h(px(28.)).flex().items_center().justify_between().gap(px(12.)).child(body(name, cx).flex_none().text_color(quiet(cx))).child(body(value, cx).truncate())
+            div().id(name).h(look::tall(28., 1.)).flex().items_center().justify_between().gap(px(12.)).child(body(name, cx).flex_none().text_color(quiet(cx))).child(body(value, cx).truncate())
         };
         let unknown = || "Not known".to_string();
         let facts = div()

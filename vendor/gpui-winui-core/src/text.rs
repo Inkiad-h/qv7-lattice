@@ -5,7 +5,15 @@
 //! with automatic optical sizing; GPUI cannot set the `opsz` axis, so the nearest
 //! named optical instance (Small, Text, or Display) is used instead.
 
-use std::{cell::RefCell, collections::HashMap, path::Path, sync::OnceLock};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::Path,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use gpui::{
     Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, Window, px,
@@ -18,6 +26,30 @@ const AUTO_FAMILY: &str = "Segoe UI Variable";
 const OPTICAL_INSTANCES: [(&str, f32); 3] = [("Small", 8.0), ("Text", 10.5), ("Display", 36.0)];
 /// Used when Segoe UI Variable is missing, as on Windows 10.
 const AUTO_FALLBACKS: [&str; 1] = ["Segoe UI"];
+
+/// OCD: Windows' own setting "Text size", as the bits of an `f32`. 0 means 1.
+static TEXT_SCALE: AtomicU32 = AtomicU32::new(0);
+
+/// OCD: how much larger the user wants text, from 1.0 to 2.25.
+pub fn text_scale() -> f32 {
+    match TEXT_SCALE.load(Ordering::Relaxed) {
+        0 => 1.0,
+        bits => f32::from_bits(bits),
+    }
+}
+
+/// OCD: takes effect with the next drawing.
+pub fn set_text_scale(scale: f32) {
+    let scale = if scale.is_finite() { scale.clamp(1.0, 2.25) } else { 1.0 };
+    TEXT_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
+/// OCD: a font size as the user wants it. XAML lets small text grow more than large
+/// text, with this formula.
+pub fn scaled(size: f32) -> f32 {
+    let extra = (18.0 - std::f32::consts::E * size.max(1.0).ln()).max(0.0);
+    size + extra * (text_scale() - 1.0)
+}
 
 /// OCD: whether this Windows has "Segoe Fluent Icons". Windows 10 does not. GPUI drops
 /// the whole font, its fallbacks too, when the first family is missing, and every icon
@@ -136,6 +168,9 @@ impl TextSpec {
         let mut families = family.split(',').map(str::trim).filter(|f| !f.is_empty());
         let first = families.next().unwrap_or("XamlAutoFontFamily");
         let mut fallbacks: Vec<String> = families.map(str::to_owned).collect();
+        // OCD: icons keep their size, because they lie in boxes of a fixed size.
+        let is_symbols = first.contains("Icons") || first.contains("MDL2");
+        let size = if is_symbols { size } else { scaled(size) };
         let family = if first == "XamlAutoFontFamily" {
             fallbacks.extend(AUTO_FALLBACKS.iter().map(|f| (*f).to_owned()));
             optical_family(size)
@@ -150,6 +185,14 @@ impl TextSpec {
         }
     }
 
+    /// OCD: a copy with another family list, and the same size.
+    pub fn with_family(self, family: &str) -> Self {
+        let size = self.size;
+        let mut spec = Self::new(family, f32::from(size), self.weight.0);
+        spec.size = size;
+        spec
+    }
+
     /// Returns a copy with a different weight.
     pub fn with_weight(mut self, weight: f32) -> Self {
         self.weight = FontWeight(weight);
@@ -159,6 +202,9 @@ impl TextSpec {
     /// Returns a copy with a different size, re-selecting the optical instance.
     pub fn with_size(self, size: f32) -> Self {
         let mut spec = self;
+        // OCD: see `new`.
+        let is_symbols = spec.family.contains("Icons") || spec.family.contains("MDL2");
+        let size = if is_symbols { size } else { scaled(size) };
         if spec.family.starts_with(AUTO_FAMILY) {
             spec.family = optical_family(size).into();
         }
@@ -252,6 +298,17 @@ mod tests {
         assert_eq!(title.family.as_ref(), "Segoe UI Variable Display");
         let caption = TextSpec::ramp(&theme, TypeRamp::Caption);
         assert_eq!(caption.size, px(12.0));
+    }
+
+    #[test]
+    fn small_text_grows_more_than_large_text() {
+        // The scale is one for the whole program, so this puts it back.
+        set_text_scale(2.25);
+        let (small, large) = (scaled(14.0), scaled(28.0));
+        set_text_scale(1.0);
+        assert!((27.0..28.0).contains(&small), "{small}");
+        assert!((38.5..39.5).contains(&large), "{large}");
+        assert_eq!(scaled(14.0), 14.0);
     }
 
     #[test]

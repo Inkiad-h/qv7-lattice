@@ -53,6 +53,7 @@ pub fn run(root: WindowHandle<gpui_winui::Root>, shell: Entity<Shell>, folder: P
             if !only.is_empty() && !only.iter().any(|o| name.starts_with(o.as_str())) {
                 continue;
             }
+            gpui_winui::text::set_text_scale(sample::text_scale(name));
             let _ = root.update(cx, |_, window, cx| {
                 window.resize(size(px(*width), px(*height)));
                 shell.update(cx, |shell, cx| {
@@ -73,6 +74,7 @@ pub fn run(root: WindowHandle<gpui_winui::Root>, shell: Entity<Shell>, folder: P
             if !only.is_empty() && !only.iter().any(|o| name.starts_with(o.as_str())) {
                 continue;
             }
+            gpui_winui::text::set_text_scale(sample::text_scale(name));
             let opened = cx.update(|cx| {
                 let small = cx.new(|cx| {
                     let mut small = Small::default();

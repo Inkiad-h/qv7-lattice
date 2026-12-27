@@ -176,7 +176,7 @@ impl Shell {
                 }
                 Turn::Failed(why) => (why.to_string(), sign_and_word(Mood::Careful, "Not done", cx)),
             };
-            card(cx).id(SharedString::from(app.id.clone())).h(px(72.)).px(px(16.)).flex().items_center().gap(px(16.)).child(logo(self.apps.logos.get(&app.id), 32., cx)).child(two_lines(app.name.clone(), about, cx)).child(state)
+            card(cx).id(SharedString::from(app.id.clone())).h(look::tall(72., 2.)).px(px(16.)).flex().items_center().gap(px(16.)).child(logo(self.apps.logos.get(&app.id), 32., cx)).child(two_lines(app.name.clone(), about, cx)).child(state)
         };
         let this = cx.entity();
         let is_stopping = flow.stop.load(std::sync::atomic::Ordering::Relaxed);
@@ -460,7 +460,7 @@ impl Shell {
         let size = size_text(group.bytes());
         let head = div()
             .id("head")
-            .h(px(58.))
+            .h(look::tall(58., 2.))
             .pl(px(16.))
             .pr(px(8.))
             .flex()
@@ -477,7 +477,7 @@ impl Shell {
             }));
         let lines = is_open.then(|| {
             div().children(group.lines.iter().map(|line| {
-                let row = self.line(flow, section, line, false, cx).h(px(52.)).pl(px(48.)).pr(px(8.));
+                let row = self.line(flow, section, line, false, cx).h(look::tall(52., 2.)).pl(px(48.)).pr(px(8.));
                 row.border_t_1().border_color(color(keys::DIVIDER_STROKE_COLOR_DEFAULT_BRUSH, cx))
             }))
         });
@@ -485,7 +485,7 @@ impl Shell {
     }
 
     fn single(&self, flow: &Flow, section: usize, line: &Line, cx: &mut Context<Self>) -> AnyElement {
-        card(cx).child(self.line(flow, section, line, true, cx).h(px(58.)).pl(px(16.)).pr(px(8.))).into_any_element()
+        card(cx).child(self.line(flow, section, line, true, cx).h(look::tall(58., 2.)).pl(px(16.)).pr(px(8.))).into_any_element()
     }
 
     /// One leftover. A click on it tells why it is here.

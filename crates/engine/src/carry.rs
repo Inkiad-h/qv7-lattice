@@ -57,8 +57,14 @@ impl Planned {
     pub fn odd_package(&self) -> Option<&str> {
         let Some(Again::Winget(package)) = &self.again else { return None };
         // The Store gives its apps numbers.
-        let small = package.to_lowercase();
-        let sounds_alike = words(&self.name).any(|w| w.chars().count() > 1 && small.contains(&w));
+        let bare = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let small = bare(package);
+        // `7-Zip` is `7zip.7zip`, and R is `RProject.R`.
+        let sounds_alike = words(&self.name).map(|w| bare(&w)).any(|w| match w.chars().count() {
+            0 => false,
+            1 => package.split('.').any(|part| bare(part) == w),
+            _ => small.contains(&w),
+        });
         (package.contains('.') && !sounds_alike).then_some(package.as_str())
     }
 }
@@ -253,6 +259,10 @@ mod tests {
         assert_eq!(out.yourself.iter().map(|a| (a.name.as_str(), a.website.as_deref())).collect::<Vec<_>>(), [("A", None), ("B", None), ("C", None), ("DE", Some("https://paper.example/lamp?x=1&y=2"))]);
         assert_eq!(planned("Mozilla Firefox (x64 de)", winget("Mozilla.Firefox.de"), None).odd_package(), None);
         assert_eq!(planned("Mozilla Firefox", winget("Nasty.Thing"), None).odd_package(), Some("Nasty.Thing"));
+        for (name, package) in [("7-Zip 26.06 (x64)", "7zip.7zip"), ("Node.js", "OpenJS.NodeJS.22"), ("R for Windows 4.6.2", "RProject.R"), ("Notepad++ (64-bit x64)", "Notepad++.Notepad++")] {
+            assert_eq!(planned(name, winget(package), None).odd_package(), None, "{name}");
+        }
+        assert_eq!(planned("R", winget("Nasty.Rat"), None).odd_package(), Some("Nasty.Rat"));
         assert!(!is_page("https://") && !is_page("http:///x") && is_page("HTTP://www.example.com/"));
     }
 

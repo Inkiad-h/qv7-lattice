@@ -1,8 +1,8 @@
 //! The small parts that our pages are made of. Colours and sizes come from
 //! WinUI, so nothing in here names a colour of its own.
-use gpui::{AnyElement, App, Div, ElementId, FontWeight, Hsla, RenderImage, SharedString, Text, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Div, ElementId, FontWeight, Hsla, Pixels, RenderImage, SharedString, Text, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
 use gpui_winui::icons::{Glyph, glyphs};
-use gpui_winui::text::{TextSpec, TypeRamp};
+use gpui_winui::text::{self, TextSpec, TypeRamp};
 use gpui_winui::theme::{ResourceKey, Thickness, keys};
 use gpui_winui::{Button, CheckBox, FontIcon, ToggleSwitch, ToolTip, ToolTipExt, ToolTipService, active_theme, paint};
 use std::sync::Arc;
@@ -23,15 +23,26 @@ pub fn quiet(cx: &App) -> Hsla {
     color(keys::TEXT_FILL_COLOR_SECONDARY_BRUSH, cx)
 }
 
+/// How much larger ordinary text is than it was drawn. Windows has a setting for it.
+pub fn growth() -> f32 {
+    text::scaled(14.) / 14.
+}
+
+/// The height of a row that was drawn this high and has this many lines of text.
+pub fn tall(height: f32, lines: f32) -> Pixels {
+    px((height + lines * 20. * (growth() - 1.)).round())
+}
+
 /// Sets the font. Children that are texts take it over.
 pub fn font(element: Div, ramp: TypeRamp, cx: &App) -> Div {
     let spec = TextSpec::ramp(active_theme(cx), ramp);
-    let line = match ramp {
-        TypeRamp::Caption => 16.,
-        TypeRamp::Subtitle => 28.,
-        TypeRamp::Title => 36.,
-        _ => 20.,
+    let (size, line) = match ramp {
+        TypeRamp::Caption => (12., 16.),
+        TypeRamp::Subtitle => (20., 28.),
+        TypeRamp::Title => (28., 36.),
+        _ => (14., 20.),
     };
+    let line = (line * text::scaled(size) / size).round();
     element.font(spec.font()).text_size(spec.size).line_height(px(line))
 }
 

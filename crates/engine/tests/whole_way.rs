@@ -281,6 +281,8 @@ fn the_whole_way() {
 #[test]
 #[ignore]
 fn newer_and_like_new() {
+    // SAFETY: no other thread runs yet.
+    unsafe { std::env::set_var("OCD_TIMES", "1") };
     bring_description();
     assert!(is_throw_away_machine(), "this installs apps");
     let never = AtomicBool::new(false);

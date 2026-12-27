@@ -331,7 +331,7 @@ impl Small {
             });
         });
         let text = look::two_lines(section.app.clone(), what, cx);
-        div().h(px(48.)).flex().items_center().gap(px(12.)).child(logo(self.logos.get(&section.id), 32., cx)).child(text).child(div().flex_none().w(px(20.)).child(tick))
+        div().h(look::tall(48., 2.)).flex().items_center().gap(px(12.)).child(logo(self.logos.get(&section.id), 32., cx)).child(text).child(div().flex_none().w(px(20.)).child(tick))
     }
 
     fn keep_card(&self, cx: &mut Context<Self>) -> AnyElement {

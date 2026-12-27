@@ -282,7 +282,7 @@ impl FieldFont {
     ) -> Self {
         let mut spec = TextSpec::control(theme);
         if let Some(family) = family {
-            spec = TextSpec::new(family, f32::from(spec.size), spec.weight.0);
+            spec = spec.with_family(family); // OCD: keeps the size
         }
         if let Some(size) = size {
             spec = spec.with_size(size);

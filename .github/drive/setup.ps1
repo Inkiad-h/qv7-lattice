@@ -37,11 +37,14 @@ try {
     Check "nothing runs any more" (-not (Get-Process ocd-* -ErrorAction SilentlyContinue))
     foreach ($p in $places) { Check "$p is gone" (-not (Test-Path $p)) }
     Check "it does not start with Windows any more" (-not (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).OCD)
-    $names = foreach ($root in "HKCU\Software", "HKLM\SOFTWARE") { reg query $root /s /f "ocd-window" 2>$null | Where-Object { $_ -match "^HKEY" } }
-    Say "other traces: $($names -join '; ')"
+    foreach ($root in "HKCU\Software", "HKLM\SOFTWARE\Microsoft\Windows", "HKLM\SOFTWARE\Classes") {
+        $key = ""
+        foreach ($line in (reg query $root /s /f "ocd-window" 2>$null)) { if ($line -match "^HKEY") { $key = $line } elseif ($line -match "ocd-window") { Say "other trace: $key | $($line.Trim())" } }
+    }
 } catch {
     Say "PROBLEM: $_ $($_.ScriptStackTrace)"
     Snap "problem"
     $bad++
 }
 if ($bad) { "::error::$bad things are wrong"; exit 1 }
+exit 0

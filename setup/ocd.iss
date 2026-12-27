@@ -94,6 +94,26 @@ begin
   Result := '';
 end;
 
+{ Windows notes for itself which programs somebody has used. Only values that name
+  a program of this folder go. }
+procedure ForgetUse(Key: String);
+var
+  Names: TArrayOfString;
+  Data, App: String;
+  I: Integer;
+begin
+  App := Lowercase(ExpandConstant('{app}\ocd-'));
+  if RegGetValueNames(HKCU, Key, Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do
+    begin
+      Data := '';
+      if not RegQueryMultiStringValue(HKCU, Key, Names[I], Data) then
+        RegQueryStringValue(HKCU, Key, Names[I], Data);
+      if (Pos(App, Lowercase(Names[I])) > 0) or (Pos(App, Lowercase(Data)) > 0) then
+        RegDeleteValue(HKCU, Key, Names[I]);
+    end;
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   User, Machine: String;
@@ -110,6 +130,9 @@ begin
   RegDeleteValue(HKCU, RunOnce, '{#Name}');
   RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\AppUserModelId\{#Name}');
   RegDeleteKeyIncludingSubkeys(HKCU, Notes);
+  ForgetUse('Software\Microsoft\Windows\CurrentVersion\Search\JumplistData');
+  ForgetUse('Software\Microsoft\Windows\CurrentVersion\UFH\SHC');
+  ForgetUse('Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store');
   User := ExpandConstant('{localappdata}\{#Name}');
   Machine := ExpandConstant('{commonappdata}\{#Name}');
   Forget := True;
