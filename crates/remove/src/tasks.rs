@@ -135,12 +135,13 @@ pub fn create(path: &str, task: &Task) -> Result<(), Problem> {
             // Set afterwards, because otherwise Windows also writes them into the task.
             // Windows does not change the rights of a task in its oldest format. So it
             // gets them in a newer one, and then its own text back.
+            // The oldest also has a second file, which a mere update does not make.
             let newer = task.xml.replacen(OLDEST, NEWER, 1);
             if newer != task.xml && !has_rights(&made, &task.rights) {
-                if let Ok(newer) = register(&newer, TASK_UPDATE) {
+                if let Ok(newer) = register(&newer, TASK_CREATE_OR_UPDATE) {
                     give_rights(&newer, &task.rights);
                 }
-                if register(&task.xml, TASK_UPDATE).is_err() {
+                if register(&task.xml, TASK_CREATE_OR_UPDATE).is_err() {
                     // The right text matters more than the rights.
                     root.DeleteTask(&BSTR::from(path), 0)?;
                     register(&task.xml, TASK_CREATE)?;
@@ -230,7 +231,7 @@ fn a_task_comes_back_with_its_rights() {
                         }
                         if is_old {
                             let xml = xml.replacen(NEWER, OLDEST, 1);
-                            root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml.as_str()), TASK_UPDATE.0, &none, &none, sign_in, &none)?;
+                            root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml.as_str()), TASK_CREATE_OR_UPDATE.0, &none, &none, sign_in, &none)?;
                         }
                         Ok(())
                     }
@@ -251,41 +252,4 @@ fn a_task_comes_back_with_its_rights() {
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
-}
-
-#[test]
-#[ignore = "makes a task, so only for machines that are thrown away"]
-fn probe_old_format() {
-    assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
-    let xml = |version: &str| {
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-16"?><Task version="{version}" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo/><Triggers></Triggers><Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><Priority>5</Priority></Settings><Actions Context="Author"><Exec><Command>C:\Zorblax\zorblax.exe</Command></Exec></Actions></Task>"#
-        )
-    };
-    let all = [
-        ("newer, set, both", vec![("1.2", 2), ("set", 0), ("1.1", 6)]),
-        ("newer, set, update", vec![("1.2", 2), ("set", 0), ("1.1", 4)]),
-        ("old, newer both, set, both", vec![("1.1", 2), ("1.2", 6), ("set", 0), ("1.1", 6)]),
-        ("old, newer update, set, both", vec![("1.1", 2), ("1.2", 4), ("set", 0), ("1.1", 6)]),
-        ("old, old again", vec![("1.1", 2), ("1.1", 4)]),
-        ("old, set without own", vec![("1.1", 2), ("set", 16)]),
-    ];
-    for (at, (name, steps)) in all.into_iter().enumerate() {
-        println!("P {name}");
-        let path = format!("\\zorblax-old-{at}");
-        for (what, how) in steps {
-            let start = std::time::Instant::now();
-            let answer = with_service(|service| unsafe {
-                let (root, none) = (service.GetFolder(&BSTR::from(r"\"))?, VARIANT::default());
-                if what == "set" {
-                    root.GetTask(&BSTR::from(path.as_str()))?.SetSecurityDescriptor(&BSTR::from("D:(A;;FX;;;SY)"), how)
-                } else {
-                    root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml(what).as_str()), how, &none, &none, TASK_LOGON_SERVICE_ACCOUNT, &none).map(|_| ())
-                }
-            });
-            let now = read(&path);
-            let job = format!(r"C:\Windows\Tasks\zorblax-old-{at}.job");
-            println!("P   {what} {how}: {answer:?} in {:?}, now {:?}, version {:?}, job {}", start.elapsed(), now.as_ref().map(|t| &t.rights), now.as_ref().map(|t| t.xml.find("version=\"1.").and_then(|i| t.xml[i + 10..].find("<Task version=").map(|j| t.xml[i + 10 + j..].chars().take(19).collect::<String>()))), std::path::Path::new(&job).exists());
-        }
-    }
 }
