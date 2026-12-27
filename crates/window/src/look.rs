@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, Div, ElementId, FontWeight, Hsla, RenderImage, Share
 use gpui_winui::icons::{Glyph, glyphs};
 use gpui_winui::text::{TextSpec, TypeRamp};
 use gpui_winui::theme::{ResourceKey, Thickness, keys};
-use gpui_winui::{Button, FontIcon, ToggleSwitch, ToolTip, ToolTipExt, ToolTipService, active_theme, paint};
+use gpui_winui::{Button, CheckBox, FontIcon, ToggleSwitch, ToolTip, ToolTipExt, ToolTipService, active_theme, paint};
 use std::sync::Arc;
 
 pub const EDGE: f32 = 36.;
@@ -12,6 +12,11 @@ pub const NARROW_EDGE: f32 = 16.;
 
 pub fn color(key: ResourceKey, cx: &App) -> Hsla {
     paint::hsla(active_theme(cx).color(key))
+}
+
+/// A check box without words is 120 wide in WinUI, which leaves a hole in a row.
+pub fn tick_box(tick: CheckBox) -> Div {
+    div().w(px(20.)).flex_none().overflow_hidden().child(tick.min_w(px(20.)))
 }
 
 pub fn quiet(cx: &App) -> Hsla {

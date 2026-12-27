@@ -33,10 +33,11 @@ try {
     [Win.Api]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Api]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep 6
     Snap "6-uninstalling"
+    if (Find-It $W "still installed" 0) { throw "it did not wait for the uninstaller" }
     # Its own uninstaller asks its own questions.
     foreach ($n in 1..12) {
         $asks = $null
-        foreach ($p in "Un_A", "Au_", "Un_B", "uninstall") { if (-not $asks) { $asks = Find-It $p "^&?(Uninstall|Next.*|Yes|Finish|Close|OK)$" 0 "Button" } }
+        foreach ($p in "Un", "Un_A", "Au_", "uninstall") { if (-not $asks) { $asks = Find-It $p "^&?(Uninstall|Next.*|Yes|Finish|Close|OK)$" 0 "Button" } }
         if ($asks -and $asks.Current.IsEnabled) {
             $r = $asks.Current.BoundingRectangle
             [Win.Api]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null

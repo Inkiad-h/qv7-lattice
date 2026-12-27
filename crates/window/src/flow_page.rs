@@ -1,5 +1,5 @@
 //! From "Uninstall" to "it is gone": what happens, the review and how it ended.
-use crate::look::{self, Mood, body, caption, card, color, icon, logo, message, quiet, strong, subtitle, two_lines};
+use crate::look::{self, Mood, body, caption, card, color, icon, logo, message, quiet, strong, subtitle, tick_box, two_lines};
 use crate::shell::Shell;
 use crate::state::*;
 use engine::review::Tick;
@@ -552,11 +552,6 @@ impl Shell {
             .when(!size.is_empty(), |d| d.child(body(size, cx).flex_none().text_color(quiet(cx))))
             .child(why)
     }
-}
-
-/// A check box without words is 120 wide in WinUI, which leaves a hole in a row.
-fn tick_box(tick: CheckBox) -> Div {
-    div().w(px(20.)).flex_none().overflow_hidden().child(tick.min_w(px(20.)))
 }
 
 pub fn sign_color(mood: Mood, cx: &App) -> gpui_winui::theme::Color {

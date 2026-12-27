@@ -1,5 +1,5 @@
 //! The Apps page: the list with its four views, and what one app is.
-use crate::look::{self, body, caption, card, color, divider, icon, icon_and_text, icon_button, logo, message, plain_icon_button, quiet, say, strong, two_lines};
+use crate::look::{self, body, caption, card, color, divider, icon, icon_and_text, icon_button, logo, message, plain_icon_button, quiet, say, strong, tick_box, two_lines};
 use crate::shell::{Shell, Width};
 use crate::state::*;
 use engine::app::Order;
@@ -314,12 +314,12 @@ impl Shell {
             let line = card(cx).id(SharedString::from(app.id.clone())).min_h(px(68.)).px(px(16.)).py(px(8.)).flex().items_center().gap(px(16.));
             let line = if self.apps.is_choosing {
                 let (this, id) = (cx.entity(), id.clone());
-                line.child(CheckBox::new("tick").checked(self.apps.picked.contains(&id)).accessibility_label(app.name.clone()).on_change(move |on, _, cx| {
+                line.child(tick_box(CheckBox::new("tick").checked(self.apps.picked.contains(&id)).accessibility_label(app.name.clone()).on_change(move |on, _, cx| {
                     this.update(cx, |this, cx| {
                         if on == gpui_winui::ToggleState::Checked { this.apps.picked.insert(id.clone()) } else { this.apps.picked.remove(&id) };
                         cx.notify();
                     })
-                }))
+                })))
             } else {
                 line
             };

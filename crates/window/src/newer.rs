@@ -1,6 +1,6 @@
 //! The view "Updates": newer versions that winget knows, one after the other.
 use crate::jobs::Works;
-use crate::look::{self, body, caption, card, color, icon, logo, message, quiet, two_lines};
+use crate::look::{self, body, caption, card, color, icon, logo, message, quiet, tick_box, two_lines};
 use crate::shell::{Shell, Width};
 use crate::state::*;
 use engine::updates::{Ended, STOPPED, Step, Update, show_news};
@@ -224,8 +224,9 @@ impl Shell {
         let about = if self.news.is_looking { "Looking for updates".into() } else { self.checked_text() };
         let ring = self.news.is_looking.then(|| ProgressRing::new("looking").size(px(16.)).accessibility_label("Looking for updates"));
         let open: Vec<Update> = shown.iter().map(|(u, _)| u).filter(|u| !matches!(self.news.doing.get(&u.app_id), Some(Doing::At(_)))).cloned().collect();
-        let text = if open.len() == 1 { "Update it".into() } else { format!("Update all {}", open.len()) };
-        let every = Button::new("update-all").accent().disabled(open.is_empty() || self.news.is_looking).content(if open.is_empty() { "Updating".into() } else { SharedString::from(text) });
+        // One app has a button of its own already.
+        let has_several = open.len() > 1;
+        let every = Button::new("update-all").accent().disabled(self.news.is_looking).content(format!("Update all {}", open.len()));
         let every = every.on_click(move |_, _, cx| all.update(cx, |this, cx| this.update_apps(open.clone(), cx)));
         let top = div()
             .min_h(px(32.))
@@ -235,7 +236,7 @@ impl Shell {
             .gap(px(8.))
             .children(ring)
             .child(body(about, cx).flex_1().min_w_0().truncate().text_color(quiet(cx)))
-            .when(!self.apps.is_choosing, |d| d.child(check).child(every));
+            .when(!self.apps.is_choosing, |d| d.child(check).when(has_several, |d| d.child(every)));
         let foot = div().mt(px(12.)).flex().items_center().gap(px(8.)).child(caption("Store apps and games are updated by their own store.", cx)).children(self.left_out(cx));
         let is_narrow = Self::width(window) == Width::Narrow;
         let cards: Vec<AnyElement> = shown.iter().map(|(u, a)| self.update_card(u, a, is_narrow, cx)).collect();
@@ -263,12 +264,12 @@ impl Shell {
         let line = card(cx).id(SharedString::from(app.id.clone())).min_h(px(68.)).pl(px(16.)).pr(px(8.)).py(px(8.)).flex().items_center().gap(px(16.));
         let tick = self.apps.is_choosing.then(|| {
             let (this, id) = (this.clone(), app.id.clone());
-            CheckBox::new("tick").checked(self.apps.picked.contains(&id)).accessibility_label(app.name.clone()).on_change(move |on, _, cx| {
+            tick_box(CheckBox::new("tick").checked(self.apps.picked.contains(&id)).accessibility_label(app.name.clone()).on_change(move |on, _, cx| {
                 this.update(cx, |this, cx| {
                     if on == ToggleState::Checked { this.apps.picked.insert(id.clone()) } else { this.apps.picked.remove(&id) };
                     cx.notify();
                 })
-            })
+            }))
         });
         let line = line.children(tick).child(logo(self.apps.logos.get(&app.id), 32., cx)).child(two_problems(app.name.clone(), about, is_bad, cx));
         if self.apps.is_choosing {

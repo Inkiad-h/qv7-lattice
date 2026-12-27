@@ -43,7 +43,9 @@ pub fn file_of(id: u32) -> Option<WinPath> {
         let (mut buffer, mut len) = ([0u16; 1024], 1024);
         let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len) != 0;
         CloseHandle(process);
-        ok.then(|| WinPath::parse(&String::from_utf16_lossy(&buffer[..len as usize])))?
+        // It is told the way it was started, and that can be `C:\Users\JOHNSM~1`.
+        let told = ok.then(|| String::from_utf16_lossy(&buffer[..len as usize]))?;
+        crate::folders::full_path(&told).or_else(|| WinPath::parse(&told))
     }
 }
 
@@ -147,8 +149,8 @@ fn msi_at_work() -> bool {
 fn is_installer_name(name: &str) -> bool {
     let name = name.to_lowercase();
     // Uninstallers copy themselves elsewhere, because they cannot delete a
-    // running program: Au_.exe and Un_A.exe (NSIS), _iu14D2N.tmp (Inno Setup).
-    let copies = name == "au_.exe" || (name.starts_with("un_") && name.ends_with(".exe")) || (name.starts_with("_iu") && name.ends_with(".tmp"));
+    // running program: Au_.exe, Un_A.exe and Un.exe (NSIS), _iu14D2N.tmp (Inno Setup).
+    let copies = name == "au_.exe" || name == "un.exe" || (name.starts_with("un_") && name.ends_with(".exe")) || (name.starts_with("_iu") && name.ends_with(".tmp"));
     // This one belongs to Windows and is often there without doing anything.
     copies || (["setup", "install", "unins"].iter().any(|w| name.contains(w)) && name != "trustedinstaller.exe")
 }
@@ -178,12 +180,35 @@ mod tests {
 
     #[test]
     fn installers_are_recognised() {
-        for name in ["Au_.exe", "Un_A.exe", "_iu14D2N.tmp", "unins000.exe", "FooSetup.exe", "Foo-installer.exe", "Uninstall Foo.exe"] {
+        for name in ["Au_.exe", "Un_A.exe", "Un.exe", "_iu14D2N.tmp", "unins000.exe", "FooSetup.exe", "Foo-installer.exe", "Uninstall Foo.exe"] {
             assert!(is_installer_name(name), "{name}");
         }
-        for name in ["TrustedInstaller.exe", "explorer.exe", "msiexec.exe", "GoogleUpdate.exe", "unity.exe"] {
+        for name in ["TrustedInstaller.exe", "explorer.exe", "msiexec.exe", "GoogleUpdate.exe", "unity.exe", "run.exe"] {
             assert!(!is_installer_name(name), "{name}");
         }
+    }
+
+    /// Uninstallers start a copy of themselves in the folder for temporary files, and
+    /// for long user names Windows gives that folder with a short name.
+    #[test]
+    fn a_program_is_known_by_its_long_name() {
+        let system = std::env::var("SystemRoot").unwrap();
+        let folder = std::env::temp_dir().join(format!("ocd a long name {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(format!(r"{system}\System32\ping.exe"), folder.join("Un.exe")).unwrap();
+        // The short name of the folder, or the same name where there are none.
+        let long = crate::reg::wide(folder.to_str().unwrap());
+        let mut short = [0u16; 1024];
+        // SAFETY: the length matches the buffer.
+        let len = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), 1024) } as usize;
+        let short = std::path::PathBuf::from(String::from_utf16_lossy(&short[..len]));
+        let mut one = std::process::Command::new(short.join("Un.exe")).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let file = file_of(one.id());
+        _ = one.kill();
+        _ = one.wait();
+        _ = std::fs::remove_dir_all(&folder);
+        let expected = crate::folders::full_path(std::env::temp_dir().to_str().unwrap()).unwrap();
+        assert!(file.as_ref().is_some_and(|f| f.is_inside(&expected)), "{short:?} gave {file:?}, not in {expected}");
     }
 
     #[test]

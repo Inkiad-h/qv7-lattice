@@ -179,7 +179,7 @@ impl Shell {
                 "Noticing uninstalls",
                 vec![
                     setting(glyphs::VIEW, "Notice when I uninstall an app", "Works for Windows Settings and other tools too. OCD then starts with Windows and waits quietly.", notice, cx),
-                    setting(glyphs::ACTION_CENTER_NOTIFICATION, "How OCD asks", "Only when something was left behind", asks, cx),
+                    setting(glyphs::RINGER, "How OCD asks", "Only when something was left behind", asks, cx),
                 ],
                 cx,
             ))

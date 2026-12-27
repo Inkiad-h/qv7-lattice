@@ -17,7 +17,8 @@ jobs:
           winget --version
           winget show --exact --id Notepad++.Notepad++ --versions --source winget --accept-source-agreements --disable-interactivity | Select-Object -First 30
           Get-AppxPackage Microsoft.DesktopAppInstaller | Format-List Name, Version, InstallLocation, Status
-          $test = (Get-ChildItem target\debug\deps\answers-*.exe | Select-Object -First 1).FullName
+          $told = cargo test --locked -p winget --test answers --no-run 2>&1 | Out-String
+          $test = (Resolve-Path ([regex]::Match($told, "\((.*answers-.*\.exe)\)").Groups[1].Value)).Path
           "=== as administrator"
           & $test --ignored --nocapture
           "=== as everybody else"

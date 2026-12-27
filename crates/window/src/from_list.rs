@@ -1,6 +1,6 @@
 //! A list of apps, saved on one PC and installed on another.
 use crate::jobs::Works;
-use crate::look::{self, body, caption, card, color, icon, logo, message, quiet, strong};
+use crate::look::{self, body, caption, card, color, icon, logo, message, quiet, strong, tick_box};
 use crate::newer::{step_text, two_problems};
 use crate::shell::{Shell, Width};
 use crate::state::*;
@@ -264,7 +264,7 @@ impl Shell {
             _ => {
                 let this = this.clone();
                 let tick = CheckBox::new("tick").checked(is_ticked).disabled(is_at_work).accessibility_label(app.name.clone());
-                tick.on_change(move |_, _, cx| this.update(cx, |this, cx| this.tick_plan(i, cx))).into_any_element()
+                tick_box(tick.on_change(move |_, _, cx| this.update(cx, |this, cx| this.tick_plan(i, cx)))).into_any_element()
             }
         };
         let source = if matches!(&app.again, Some(Again::Winget(p)) if p.contains('.')) { "Winget" } else { "Store" };

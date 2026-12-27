@@ -276,9 +276,13 @@ fn newer_and_like_new() {
     assert!(is_throw_away_machine(), "this installs apps");
     let never = AtomicBool::new(false);
     let work = Work::new().expect("a user");
-    let old = ["install", "--exact", "--id", "Notepad++.Notepad++", "--version", "8.6.9", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"];
-    let ran = std::process::Command::new("winget.exe").args(old).status();
-    println!("the old version: {ran:?}");
+    let ask = |words: &str| std::process::Command::new("winget.exe").args(words.split(' ')).output().expect("winget is here");
+    // Winget keeps the last few versions, so the oldest one has no fixed number.
+    let versions = ask("show --exact --id Notepad++.Notepad++ --versions --source winget --accept-source-agreements --disable-interactivity");
+    let versions = String::from_utf8_lossy(&versions.stdout).into_owned();
+    let old = versions.lines().map(str::trim).rfind(|l| l.starts_with(|c: char| c.is_ascii_digit()) && l.contains('.') && !l.contains(' ')).expect("it has versions");
+    let ran = ask(&format!("install --exact --id Notepad++.Notepad++ --version {old} --source winget --silent --accept-source-agreements --accept-package-agreements --disable-interactivity"));
+    println!("the old version, {old}: {}", ran.status);
 
     let start = Instant::now();
     let all = List::read().apps;
