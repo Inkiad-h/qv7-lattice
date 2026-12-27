@@ -29,7 +29,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
-    Remove { number: u64, known: Box<Known>, wanted: Vec<Item>, is_installed: bool },
+    /// `is_followed` says that the leftovers of another app come next.
+    Remove { number: u64, known: Box<Known>, wanted: Vec<Item>, is_installed: bool, is_followed: bool },
     Undo { number: u64 },
     Forget { numbers: Vec<u64> },
     Switch { switch: Switch, on: bool },
@@ -210,8 +211,9 @@ pub fn serve(name: &str) -> io::Result<()> {
     let mut line = Line::new(file)?;
     let folders = Folders::find();
     let Some(home) = Home::usual(&folders, catcher::NAME) else { return Err(io::ErrorKind::NotFound.into()) };
+    let mut look = Look::default();
     while let Ok(request) = line.receive::<Request>() {
-        let reply = if is_admin { answer(request, &home, &folders, &mut line) } else { refuse(request) };
+        let reply = if is_admin { answer(request, &mut look, &home, &folders, &mut line) } else { refuse(request) };
         line.send(&reply)?;
     }
     Ok(())
@@ -226,21 +228,50 @@ fn refuse(request: Request) -> Reply {
     }
 }
 
-/// This PC now. When the app could not be uninstalled, as if it were gone.
-pub(crate) fn pc_for(known: &Known, is_installed: bool) -> Pc {
-    let pc = Pc::read();
-    if is_installed { pc.without(&known.installed.app.id) } else { pc }
+/// This PC, as it was when somebody looked.
+pub(crate) struct Seen {
+    pub(crate) pc: Pc,
+    at: Instant,
+    /// The app is still there, but was left out.
+    is_pretended: bool,
+}
+
+/// Keeps what was seen between several apps whose leftovers go one after the other,
+/// so that the PC is not read anew for each of them.
+#[derive(Default)]
+pub(crate) struct Look(Option<Seen>);
+
+/// Nothing older than this decides what may go.
+const FRESH: Duration = Duration::from_secs(20);
+
+impl Look {
+    /// `is_installed` means that the app could not be uninstalled. Then the PC is given
+    /// as if it were gone.
+    pub(crate) fn take(&mut self, known: &Known, is_installed: bool) -> Seen {
+        let kept = self.0.take().filter(|s| s.at.elapsed() < FRESH && !is_installed);
+        kept.unwrap_or_else(|| {
+            let (at, pc) = (Instant::now(), Pc::read());
+            Seen { at, pc: if is_installed { pc.without(&known.installed.app.id) } else { pc }, is_pretended: is_installed }
+        })
+    }
+
+    /// Only for another app that comes right after this one.
+    pub(crate) fn keep(&mut self, seen: Seen, is_followed: bool) {
+        self.0 = Some(seen).filter(|s| is_followed && !s.is_pretended);
+    }
 }
 
 const ALL_USERS: &[Scope] = &[Scope::Machine];
 
-fn answer(request: Request, home: &Home, folders: &Folders, line: &mut Line) -> Reply {
+fn answer(request: Request, look: &mut Look, home: &Home, folders: &Folders, line: &mut Line) -> Reply {
     match request {
-        Request::Remove { number, known, wanted, is_installed } => {
+        Request::Remove { number, known, wanted, is_installed, is_followed } => {
             let (wanted, others): (Vec<Item>, Vec<Item>) = wanted.into_iter().partition(|i| home.scope_of(i, folders) == Scope::Machine);
             let options = Options { id: Some(number), ..Default::default() };
             let mut go_on = |n| line.send(&Reply::Step(n)).and_then(|()| line.receive()).unwrap_or(false);
-            let out = remove::remove_step_by_step(home, &pc_for(&known, is_installed), &known, &wanted, options, &mut go_on);
+            let seen = look.take(&known, is_installed);
+            let out = remove::remove_step_by_step(home, &seen.pc, &known, &wanted, options, &mut go_on);
+            look.keep(seen, is_followed);
             let refused = others.into_iter().map(|i| (i, Problem::NotAgreed));
             Reply::Removed { is_any: out.id.is_some(), gone: out.gone, stayed: out.stayed.into_iter().chain(refused).collect() }
         }

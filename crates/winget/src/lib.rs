@@ -111,7 +111,8 @@ impl Winget {
         // never taken back.
         static READY: std::sync::Once = std::sync::Once::new();
         READY.call_once(|| _ = unsafe { CoIncrementMTAUsage() });
-        make(&MANAGER).map(|manager| Winget { manager }).map_err(|_| NOT_HERE.into())
+        let is_missing = |e: &windows_core::Error| matches!(e.code().0 as u32, 0x8004_0154 | 0x8007_3D54);
+        make(&MANAGER).map(|manager| Winget { manager }).map_err(|e| if is_missing(&e) { NOT_HERE.into() } else { sentence(&e) })
     }
 
     /// The installed apps and winget's own packages, joined.

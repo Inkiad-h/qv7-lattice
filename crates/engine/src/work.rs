@@ -1,6 +1,6 @@
 //! The way from "Uninstall" to "it is gone", and back again. Everything in here
 //! takes its time, so the window calls it from a thread of its own.
-use crate::admin::{Admin, Reply, Request, pc_for};
+use crate::admin::{Admin, Look, Reply, Request};
 use crate::details::{self, Details, Switch};
 use crate::keep::{Fate, Later, Past, Shelf, too_old};
 use crate::list::{Again, Listed};
@@ -94,6 +94,7 @@ pub struct Work {
     /// Lets the helper do its part even when this program could do it itself. For tests.
     pub always_asks: bool,
     admin: Mutex<Admin>,
+    look: Mutex<Look>,
     /// What was read a moment ago, so that nobody waits for it twice.
     recent: Arc<Mutex<Option<(Instant, Arc<Pc>)>>>,
     /// Held by whoever writes the records of the apps.
@@ -116,7 +117,7 @@ impl Work {
         let folders = Folders::find();
         let home = Home::usual(&folders, catcher::NAME)?;
         let folder = Store::usual_folder()?;
-        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default(), recent: Arc::default(), noting: Mutex::default(), is_busy: AtomicBool::new(false) })
+        Some(Work { folders, shelf: Shelf::at(folder.clone()), store: Store::at(folder), home, always_asks: false, admin: Mutex::default(), look: Mutex::default(), recent: Arc::default(), noting: Mutex::default(), is_busy: AtomicBool::new(false) })
     }
 
     /// Then no helper is needed.
@@ -337,10 +338,14 @@ impl Work {
 
     /// Removes these leftovers. `go_on` hears how many are done, and can end it.
     pub fn remove(&self, left: &Left, wanted: &[Item], again: Option<Again>, go_on: &mut dyn FnMut(usize) -> bool) -> Removed {
+        self.remove_one(left, wanted, again, false, go_on)
+    }
+
+    fn remove_one(&self, left: &Left, wanted: &[Item], again: Option<Again>, is_followed: bool, go_on: &mut dyn FnMut(usize) -> bool) -> Removed {
         let known = &left.remains.known;
         // The catcher must not take this for an uninstall by somebody else.
         let _busy = left.remains.is_installed.then(|| OnlyOne::new(&catcher::busy()));
-        let removed = self.remove_items(known, wanted, left.remains.is_installed, go_on);
+        let removed = self.remove_items(known, wanted, left.remains.is_installed, is_followed, go_on);
         self.read_anew();
         let size = |item: &Item| left.remains.found.iter().find(|f| f.item == *item).map_or(0, |f| f.size.bytes);
         let done = self.note(known, wanted, removed, again, &size, false);
@@ -358,7 +363,7 @@ impl Work {
 
     /// Moves away what an app needs no longer, although it is still installed.
     pub(crate) fn move_away(&self, known: &Known, wanted: &[Item], again: Option<Again>, size: &dyn Fn(&Item) -> u64) -> Removed {
-        let removed = self.remove_items(known, wanted, true, &mut |_| true);
+        let removed = self.remove_items(known, wanted, true, false, &mut |_| true);
         self.note(known, wanted, removed, again, size, true).0
     }
 
@@ -370,7 +375,7 @@ impl Work {
         self.store.fill(known);
     }
 
-    fn remove_items(&self, known: &Known, wanted: &[Item], is_installed: bool, go_on: &mut dyn FnMut(usize) -> bool) -> (u64, Outcome, bool) {
+    fn remove_items(&self, known: &Known, wanted: &[Item], is_installed: bool, is_followed: bool, go_on: &mut dyn FnMut(usize) -> bool) -> (u64, Outcome, bool) {
         let number = remove::free_id(&self.home);
         let options = Options { id: Some(number), ..Default::default() };
         let is_shared = |i: &&Item| self.home.scope_of(i, &self.folders) == Scope::Machine;
@@ -378,22 +383,24 @@ impl Work {
         let cloned = |items: &[&Item]| items.iter().map(|i| (*i).clone()).collect::<Vec<Item>>();
         // As administrator, one program can do all of it.
         if shared.is_empty() || self.is_admin() {
-            let out = remove::remove_step_by_step(&self.home, &pc_for(known, is_installed), known, wanted, options, go_on);
+            let seen = lock(&self.look).take(known, is_installed);
+            let out = remove::remove_step_by_step(&self.home, &seen.pc, known, wanted, options, go_on);
+            lock(&self.look).keep(seen, is_followed);
             let is_shared = out.id.is_some() && !shared.is_empty();
             return (number, out, is_shared);
         }
         let mut out = Outcome::default();
         let mut goes_on = true;
-        let request = Request::Remove { number, known: Box::new(known.clone()), wanted: cloned(&shared), is_installed };
+        let request = Request::Remove { number, known: Box::new(known.clone()), wanted: cloned(&shared), is_installed, is_followed };
         let mut step = |n| {
             goes_on = go_on(n);
             goes_on
         };
         // Both sides look again at what is there. This side does it while the other works.
-        let (answer, pc) = std::thread::scope(|s| {
-            let pc = (!own.is_empty()).then(|| s.spawn(|| pc_for(known, is_installed)));
+        let (answer, seen) = std::thread::scope(|s| {
+            let seen = (!own.is_empty()).then(|| s.spawn(|| lock(&self.look).take(known, is_installed)));
             let answer = self.admin().ask(&request, &mut step);
-            (answer, pc.and_then(|p| p.join().ok()))
+            (answer, seen.and_then(|p| p.join().ok()))
         });
         let mut is_kept_there = false;
         match answer {
@@ -404,8 +411,9 @@ impl Work {
         }
         out.id = is_kept_there.then_some(number);
         if goes_on && !own.is_empty() {
-            let pc = pc.unwrap_or_else(|| pc_for(known, is_installed));
-            let more = remove::remove_step_by_step(&self.home, &pc, known, &cloned(&own), options, &mut |n| go_on(shared.len() + n));
+            let seen = seen.unwrap_or_else(|| lock(&self.look).take(known, is_installed));
+            let more = remove::remove_step_by_step(&self.home, &seen.pc, known, &cloned(&own), options, &mut |n| go_on(shared.len() + n));
+            lock(&self.look).keep(seen, is_followed);
             out.id = out.id.or(more.id);
             out.gone.extend(more.gone);
             out.stayed.extend(more.stayed);
@@ -454,13 +462,14 @@ impl Work {
     pub fn remove_many(&self, lefts: &[Left], wanted: Vec<(usize, Vec<Item>)>, again: &HashMap<String, Again>, stop: &AtomicBool, tell: &dyn Fn(usize)) -> Vec<(usize, Removed)> {
         let mut out = Vec::new();
         let mut before = 0;
-        for (i, items) in wanted {
+        let mut rest = wanted.into_iter().peekable();
+        while let Some((i, items)) = rest.next() {
             if stop.load(Ordering::Relaxed) {
                 out.push((i, Removed { wanted: items.len(), rest: items, ..Default::default() }));
                 continue;
             }
             let left = &lefts[i];
-            let removed = self.remove(left, &items, again.get(left.id()).cloned(), &mut |n| {
+            let removed = self.remove_one(left, &items, again.get(left.id()).cloned(), rest.peek().is_some(), &mut |n| {
                 tell(before + n);
                 !stop.load(Ordering::Relaxed)
             });

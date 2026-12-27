@@ -331,3 +331,60 @@ fn newer_and_like_new() {
     let ended = run::install_quietly(&Again::Store("Microsoft.WindowsCalculator_8wekyb3d8bbwe".into()), &never, &|step| println!("  {} ms: {step:?}", start.elapsed().as_millis()));
     println!("a Store app after {} s: {ended:?}", start.elapsed().as_secs());
 }
+
+/// Several apps in one go: their uninstallers run one after the other, and then all of
+/// their leftovers go with a single question of Windows.
+#[test]
+#[ignore]
+fn several_apps() {
+    assert!(is_throw_away_machine(), "this installs and uninstalls apps");
+    const SEVERAL: [(&str, &str); 9] = [
+        ("Notepad++.Notepad++", "Notepad++"),
+        ("WinMerge.WinMerge", "WinMerge"),
+        ("WinSCP.WinSCP", "WinSCP"),
+        ("SumatraPDF.SumatraPDF", "SumatraPDF"),
+        ("voidtools.Everything", "Everything"),
+        ("AntibodySoftware.WizTree", "WizTree"),
+        ("VideoLAN.VLC", "VLC"),
+        ("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo"),
+        ("Audacity.Audacity", "Audacity"),
+    ];
+    bring_helper();
+    let mut work = Work::new().expect("a user");
+    work.always_asks = true;
+    SEVERAL.iter().for_each(|(id, _)| install(id));
+    work.prepare();
+    let shared = PathBuf::from(std::env::var_os("ProgramData").unwrap());
+    let own = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    let (mut lefts, mut planted) = (Vec::new(), Vec::new());
+    for (_, name) in SEVERAL {
+        let Some(app) = find(name) else {
+            println!("{name} could not be installed here");
+            continue;
+        };
+        planted.extend([plant(&shared.join(name)), plant(&own.join(name))]);
+        run_program(&["taskkill", "/f", "/im", &format!("{name}.exe")]);
+        let is_inno = matches!(&app.installed.source, Source::Desktop { uninstall, .. } if uninstall.to_lowercase().contains("unins0"));
+        println!("{name}");
+        match uninstall(&work, &quiet(app, if is_inno { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else { "/S" })) {
+            Ended::Left(left) => lefts.push(*left),
+            other => println!("  {other:?}"),
+        }
+    }
+    assert!(lefts.len() > 5, "too few to learn from");
+    let wanted: Vec<_> = lefts.iter().enumerate().map(|(i, l)| (i, ticked(l))).collect();
+    let count: usize = wanted.iter().map(|(_, items)| items.len()).sum();
+    let start = Instant::now();
+    let out = work.remove_many(&lefts, wanted, &Default::default(), &AtomicBool::new(false), &|n| println!("  {n} after {} ms", start.elapsed().as_millis()));
+    println!("{count} leftovers of {} apps in {} ms", lefts.len(), start.elapsed().as_millis());
+    for (i, one) in &out {
+        println!("  {}: {} of {} gone, {} refused, {:?}", lefts[*i].section.app, one.gone, one.wanted, one.refused, one.stayed);
+        assert_eq!(one.refused, 0);
+    }
+    planted.iter().for_each(|p| println!("  {}: {}", p.display(), if p.exists() { "STILL THERE" } else { "gone" }));
+    let numbers: Vec<u64> = out.iter().filter_map(|(_, one)| one.number).collect();
+    let start = Instant::now();
+    let stayed: usize = numbers.iter().rev().map(|n| work.undo(*n).expect("it can be undone").len()).sum();
+    println!("undone in {} ms, {stayed} did not come back", start.elapsed().as_millis());
+    assert!(planted.iter().all(|p| p.exists()));
+}

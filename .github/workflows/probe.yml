@@ -1,0 +1,29 @@
+name: Winget answers
+# Asks winget the way OCD does, as administrator and as everybody else.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ask:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --locked -p winget --test answers --no-run
+      - name: Ask
+        shell: pwsh
+        run: |
+          winget --version
+          winget show --exact --id Notepad++.Notepad++ --versions --source winget --accept-source-agreements --disable-interactivity | Select-Object -First 30
+          Get-AppxPackage Microsoft.DesktopAppInstaller | Format-List Name, Version, InstallLocation, Status
+          $test = (Get-ChildItem target\debug\deps\answers-*.exe | Select-Object -First 1).FullName
+          "=== as administrator"
+          & $test --ignored --nocapture
+          "=== as everybody else"
+          $out = "$env:PUBLIC\answers.txt"
+          Set-Content "$env:PUBLIC\ask.cmd" "`"$test`" --ignored --nocapture > `"$out`" 2>&1`r`necho ended >> `"$out`""
+          runas /trustlevel:0x20000 "$env:PUBLIC\ask.cmd"
+          foreach ($i in 1..60) { if ((Get-Content $out -Raw -ErrorAction SilentlyContinue) -match "ended") { break }; Start-Sleep 2 }
+          Get-Content $out
+          exit 0
