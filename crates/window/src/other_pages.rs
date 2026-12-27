@@ -152,7 +152,7 @@ impl Shell {
         };
         let choice = |id: &'static str, items: &[&'static str], at: usize, name: &'static str, act: fn(&mut Settings, usize), cx: &mut Context<Self>| {
             let set = change(cx, act);
-            ComboBox::new(id).items(items.iter().copied()).selected_index(Some(at)).width(200.).accessibility_label(name).on_selection_changed(move |to, _, cx| if let Some(to) = to { set(to, cx) })
+            ComboBox::new(id).items(items.iter().copied()).selected_index(Some(at)).width(200. + 80. * (look::growth() - 1.)).accessibility_label(name).on_selection_changed(move |to, _, cx| if let Some(to) = to { set(to, cx) })
         };
         const DAYS: [u32; 3] = [7, 30, 90];
         const SPACE: [Option<u32>; 4] = [Some(1), Some(5), Some(20), None];

@@ -274,7 +274,8 @@ impl Shell {
             Doing::Failed(_) => "Not installed".into(),
             Doing::Ticked(_) => source.into(),
         };
-        let mark = div().absolute().left_0().top(px(18.)).w(px(3.)).h(px(16.)).rounded(px(1.5)).bg(color(keys::ACCENT_FILL_COLOR_DEFAULT_BRUSH, cx));
+        let mark = div().w(px(3.)).h(px(16.)).rounded(px(1.5)).bg(color(keys::ACCENT_FILL_COLOR_DEFAULT_BRUSH, cx));
+        let mark = div().absolute().left_0().top_0().bottom_0().flex().items_center().child(mark);
         div()
             .id(("planned", i))
             .relative()

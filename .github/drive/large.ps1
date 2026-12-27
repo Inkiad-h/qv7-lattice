@@ -35,8 +35,8 @@ try {
     Snap "6-uninstalling"
     if (Find-It $W "still installed" 0) { throw "it did not wait for the uninstaller" }
     # Its own uninstaller asks its own questions.
-    foreach ($w in $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
-        try { Say "window '$($w.Current.Name)' of $((Get-Process -Id $w.Current.ProcessId).Name)" } catch { }
+    foreach ($top in $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
+        try { Say "window '$($top.Current.Name)' of $((Get-Process -Id $top.Current.ProcessId).Name)" } catch { }
     }
     foreach ($n in 1..12) {
         $asks = $null
@@ -84,6 +84,7 @@ try {
 } catch {
     Say "PROBLEM: $_ $($_.ScriptStackTrace)"
     Snap "problem"
+    Tell-Tree $W
     $ok = $false
 }
 if (-not $ok) { "::warning::The large window needs a look." }

@@ -198,6 +198,9 @@ impl RenderOnce for InfoBadge {
                 let text = TextSpec::control(&theme)
                     .with_size(theme.double(keys::INFO_BADGE_VALUE_FONT_SIZE) as f32);
                 let line = f32::from(text.line_height(window));
+                // OCD: the badge grows with Windows' text size, or it cuts its number.
+                let size = theme.double(keys::INFO_BADGE_VALUE_FONT_SIZE) as f32;
+                let max_height = max_height * gpui_winui_core::text::scaled(size) / size;
                 let height = (padding.top + margin.top + line + margin.bottom + padding.bottom)
                     .clamp(min_height, max_height);
                 let content = div()

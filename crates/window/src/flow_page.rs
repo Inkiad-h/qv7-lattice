@@ -356,7 +356,7 @@ impl Shell {
             })
         });
         let text = two_lines("Keep my settings and sign-ins", format!("Choose this if you want to install {} again", flow.name), cx);
-        card(cx).min_h(px(68.)).px(px(16.)).flex().items_center().gap(px(20.)).child(icon(glyphs::CONTACT, 20.)).child(text).child(switch)
+        card(cx).min_h(px(68.)).px(px(16.)).py(px(12.)).flex().items_center().gap(px(20.)).child(icon(glyphs::CONTACT, 20.)).child(text).child(switch)
     }
 
     /// What one app left. With several apps it has a heading and a button of its own.
@@ -460,7 +460,8 @@ impl Shell {
         let size = size_text(group.bytes());
         let head = div()
             .id("head")
-            .h(look::tall(58., 2.))
+            .min_h(look::tall(58., 2.))
+            .py(px(8.))
             .pl(px(16.))
             .pr(px(8.))
             .flex()
@@ -477,7 +478,7 @@ impl Shell {
             }));
         let lines = is_open.then(|| {
             div().children(group.lines.iter().map(|line| {
-                let row = self.line(flow, section, line, false, cx).h(look::tall(52., 2.)).pl(px(48.)).pr(px(8.));
+                let row = self.line(flow, section, line, false, cx).min_h(look::tall(52., 2.)).py(px(6.)).pl(px(48.)).pr(px(8.));
                 row.border_t_1().border_color(color(keys::DIVIDER_STROKE_COLOR_DEFAULT_BRUSH, cx))
             }))
         });
@@ -485,7 +486,7 @@ impl Shell {
     }
 
     fn single(&self, flow: &Flow, section: usize, line: &Line, cx: &mut Context<Self>) -> AnyElement {
-        card(cx).child(self.line(flow, section, line, true, cx).h(look::tall(58., 2.)).pl(px(16.)).pr(px(8.))).into_any_element()
+        card(cx).child(self.line(flow, section, line, true, cx).min_h(look::tall(58., 2.)).py(px(8.)).pl(px(16.)).pr(px(8.))).into_any_element()
     }
 
     /// One leftover. A click on it tells why it is here.

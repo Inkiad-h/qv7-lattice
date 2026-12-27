@@ -242,17 +242,20 @@ impl Small {
         Button::new(id).content(text.into()).on_click(move |_, _, cx| this.update(cx, act))
     }
 
-    /// One or two buttons that share the width of the strip below.
+    /// One or two buttons that share the width of the strip below. Large text
+    /// needs the whole width for each.
     fn buttons(all: Vec<Button>, cx: &App) -> Div {
+        let is_large = look::growth() > 1.1;
         div()
             .px(px(24.))
             .py(px(16.))
             .flex()
+            .when(is_large, |d| d.flex_col())
             .gap(px(8.))
             .bg(color(keys::LAYER_FILL_COLOR_DEFAULT_BRUSH, cx))
             .border_t_1()
             .border_color(color(keys::CARD_STROKE_COLOR_DEFAULT_BRUSH, cx))
-            .children(all.into_iter().map(|b| div().flex_1().min_w_0().child(b.w_full())))
+            .children(all.into_iter().map(|b| if is_large { div().w_full() } else { div().flex_1().min_w_0() }.child(b.w_full())))
     }
 
     /// A picture of 48 by 48, a title, and a sentence.
@@ -343,8 +346,8 @@ impl Small {
                 cx.notify();
             })
         });
-        let text = look::two_lines("Keep my settings and sign-ins", "If you want to install it again", cx);
-        card(cx).min_h(px(68.)).px(px(16.)).flex().items_center().gap(px(16.)).child(icon(glyphs::CONTACT, 20.)).child(text).child(switch).into_any_element()
+        let text = div().flex_1().min_w_0().child(body("Keep my settings and sign-ins", cx)).child(look::caption("If you want to install it again", cx));
+        card(cx).min_h(px(68.)).px(px(16.)).py(px(12.)).flex().items_center().gap(px(16.)).child(icon(glyphs::CONTACT, 20.)).child(text).child(switch).into_any_element()
     }
 
     fn sign(mood: look::Mood, cx: &App) -> Option<AnyElement> {
