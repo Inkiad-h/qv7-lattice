@@ -67,7 +67,15 @@ begin
   Result := RegValueExists(HKCU, Run, '{#Name}');
 end;
 
-{ The catcher has no window that could be asked to close. }
+{ 128 means that no such program runs. }
+function Kill(Words: String): Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\taskkill.exe'), Words, '', SW_HIDE, ewWaitUntilTerminated, Result) then
+    Result := 128;
+end;
+
+{ The catcher has no window that could be asked to close. What does not listen, or
+  belongs to somebody else who is signed in, is ended. Otherwise its file would stay. }
 procedure StopCatcher();
 var
   Code: Integer;
@@ -75,17 +83,26 @@ begin
   if FileExists(ExpandConstant('{app}\ocd-catcher.exe')) then
     if Exec(ExpandConstant('{app}\ocd-catcher.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code) then
       if Code = 0 then
-        Sleep(500);
+        Sleep(300);
+  if Kill('/f /im ocd-catcher.exe') <> 128 then
+    Sleep(300);
 end;
 
-{ Asks an open window to close, as the X in its corner does. }
+{ Asks an open window to close, as the X in its corner does, and waits until it has
+  ended. }
 procedure CloseWindow();
 var
-  Code: Integer;
+  I: Integer;
 begin
-  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/im ocd-window.exe', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-    if Code = 0 then
-      Sleep(1500);
+  for I := 1 to 20 do
+  begin
+    if Kill('/im ocd-window.exe') = 128 then
+      exit;
+    Sleep(500);
+  end;
+  Log('A window did not close by itself.');
+  Kill('/f /im ocd-window.exe');
+  Sleep(300);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -132,6 +149,7 @@ begin
   RegDeleteKeyIncludingSubkeys(HKCU, Notes);
   ForgetUse('Software\Microsoft\Windows\CurrentVersion\Search\JumplistData');
   ForgetUse('Software\Microsoft\Windows\CurrentVersion\UFH\SHC');
+  ForgetUse('Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache');
   ForgetUse('Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store');
   User := ExpandConstant('{localappdata}\{#Name}');
   Machine := ExpandConstant('{commonappdata}\{#Name}');

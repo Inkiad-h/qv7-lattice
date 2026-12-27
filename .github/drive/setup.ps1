@@ -10,6 +10,7 @@ function Run-It($program, $words) {
     if (-not $one.WaitForExit(120000)) { Snap "hangs"; throw "$program does not end" }
     Say "$(Split-Path $program -Leaf) ended with $($one.ExitCode)"
 }
+function Running { Get-CimInstance Win32_Process -Filter "Name like 'ocd-%'" | ForEach-Object { Say "  runs: $($_.CommandLine)" } }
 function Check($what, $is) { if ($is) { Say "ok: $what" } else { Say "WRONG: $what"; $script:bad++ } }
 try {
     Run-It out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$PWD\install.log"
@@ -28,13 +29,23 @@ try {
     Run-It out\ocd-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
     Start-Sleep 2
     Check "the catcher goes on after an update" (Get-Process ocd-catcher -ErrorAction SilentlyContinue)
+    # A window that is closed ends its program too, even when it is busy.
+    $one = Start-Process "$env:ProgramFiles\OCD\ocd-window.exe" -PassThru
+    Find-It $W "^Apps$" 20 | Out-Null
+    $one.Refresh(); $one.CloseMainWindow() | Out-Null
+    $since = $script:Clock.Elapsed.TotalSeconds
+    $has_ended = $one.WaitForExit(10000)
+    Say ("its program ended after {0:n1} s" -f ($script:Clock.Elapsed.TotalSeconds - $since))
+    Check "a closed window ends its program" $has_ended
     # The window is open, and the background program notes the apps right now.
     Start-Process "$env:ProgramFiles\OCD\ocd-window.exe"
     Find-It $W "^Apps$" 20 | Out-Null
     Run-It "$env:ProgramFiles\OCD\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
     Wait-Until "its uninstaller is done" 30 { -not (Get-Process _iu* -ErrorAction SilentlyContinue) }
     Start-Sleep 1
+    Running
     Check "nothing runs any more" (-not (Get-Process ocd-* -ErrorAction SilentlyContinue))
+    Get-ChildItem $places[0] -ErrorAction SilentlyContinue | ForEach-Object { Say "  stayed: $($_.Name)" }
     foreach ($p in $places) { Check "$p is gone" (-not (Test-Path $p)) }
     Check "it does not start with Windows any more" (-not (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).OCD)
     foreach ($root in "HKCU\Software", "HKLM\SOFTWARE\Microsoft\Windows", "HKLM\SOFTWARE\Classes") {
