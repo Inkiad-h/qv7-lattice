@@ -57,6 +57,7 @@ jobs:
           OCD_LAB: "yes"
           APP: ${{ matrix.app }}
           MODE: ${{ matrix.mode }}
+          OCD_TIMES: "yes"
         run: |
           New-Item -ItemType Directory work | Out-Null
           & programs\ocd-lab.exe $env:MODE $env:APP programs work

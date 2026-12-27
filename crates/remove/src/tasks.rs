@@ -132,6 +132,9 @@ pub fn create(path: &str, task: &Task) -> Result<(), Problem> {
             let _ = root.CreateFolder(&BSTR::from(folder), &none);
             let made = root.RegisterTask(&BSTR::from(path), &BSTR::from(task.xml.as_str()), TASK_CREATE.0, &none, &none, TASK_LOGON_TYPE(task.sign_in), &none)?;
             // Set afterwards, because otherwise Windows also writes them into the task.
+            if std::env::var_os("OCD_TIMES").is_some() {
+                println!("    {path} is made again, from {}", task.xml);
+            }
             give_rights(&made, &task.rights);
             Ok(())
         }
@@ -152,8 +155,8 @@ fn give_rights(task: &IRegisteredTask, wanted: &str) {
     let set = |rights: &str, how: i32| {
         // SAFETY: a plain COM call on a task that was just made.
         let answer = unsafe { task.SetSecurityDescriptor(&BSTR::from(rights), how) };
-        if cfg!(test) {
-            println!("    {rights} with {how}: {answer:?}, now {}", now());
+        if cfg!(test) || std::env::var_os("OCD_TIMES").is_some() {
+            println!("    wanted {wanted}\n    {rights} with {how}: {answer:?}, now {}", now());
         }
     };
     let mut own = own_rights(wanted);
