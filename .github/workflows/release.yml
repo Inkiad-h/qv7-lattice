@@ -3,6 +3,10 @@ name: Release
 # It publishes nothing.
 on:
   workflow_dispatch:
+    inputs:
+      times:
+        description: How often to try it on each Windows, such as [1,2,3]
+        default: "[1]"
 permissions:
   contents: read
 jobs:
@@ -55,13 +59,16 @@ jobs:
       matrix:
         # 2022 is as old as Windows 10, version 21H2, and looks like it.
         windows: [windows-2022, windows-2025]
+        time: ${{ fromJson(inputs.times) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: release
           path: out
+      # Its own limit, because a job that runs out of time loses its log.
       - name: Try
+        timeout-minutes: 8
         shell: powershell
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
@@ -69,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.windows }}
+          name: ${{ matrix.windows }}-${{ matrix.time }}
           path: pictures
           if-no-files-found: ignore
