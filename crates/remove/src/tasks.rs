@@ -144,3 +144,39 @@ pub fn create(path: &str, task: &Task) -> Result<(), Problem> {
         }
     })
 }
+
+#[test]
+#[ignore = "makes a task, so only for machines that are thrown away"]
+fn probe_rights() {
+    assert!(std::env::var_os("GITHUB_ACTIONS").is_some(), "only for machines that are thrown away");
+    let xml = |who: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo /><Triggers /><Principals><Principal id="Author">{who}<RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><Enabled>true</Enabled></Settings><Actions Context="Author"><Exec><Command>C:\Zorblax\zorblax.exe</Command></Exec></Actions></Task>"#
+        )
+    };
+    let me = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap(), std::env::var("USERNAME").unwrap());
+    let people = [("system", "<UserId>S-1-5-18</UserId>".to_string(), 5), ("me", format!("<UserId>{me}</UserId><LogonType>InteractiveToken</LogonType>"), 3)];
+    for (name, who, sign_in) in people {
+        for (at, rights) in ["", "D:(A;;FX;;;SY)", "D:(A;;FX;;;SY)(A;;FR;;;LA)", "D:(A;;FR;;;LA)(A;;FX;;;SY)", "D:(A;;FRFX;;;SY)", "D:AI(A;;FX;;;SY)(A;;FR;;;LA)", "D:P(A;;FX;;;SY)(A;;FA;;;BA)", "D:(A;;FX;;;AU)", "D:(A;;FXFR;;;AU)"].iter().enumerate() {
+            for how in ["with it", "afterwards", "afterwards, flag 16"] {
+                let path = format!("\\zorblax-{name}-{at}");
+                let answer = with_service(|service| unsafe {
+                    let (root, none) = (service.GetFolder(&BSTR::from(r"\"))?, VARIANT::default());
+                    let first = if how == "with it" && !rights.is_empty() { VARIANT::from(*rights) } else { VARIANT::default() };
+                    let made = root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml(&who).as_str()), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_TYPE(sign_in), &first)?;
+                    let set = match how {
+                        "afterwards" => Some(made.SetSecurityDescriptor(&BSTR::from(*rights), 0)),
+                        "afterwards, flag 16" => Some(made.SetSecurityDescriptor(&BSTR::from(*rights), TASK_DONT_ADD_PRINCIPAL_ACE.0)),
+                        _ => None,
+                    };
+                    let now = made.GetSecurityDescriptor(WHO_MAY)?.to_string();
+                    let anew = root.GetTask(&BSTR::from(path.as_str()))?.GetSecurityDescriptor(WHO_MAY)?.to_string();
+                    let noted = made.Xml()?.to_string().contains("SecurityDescriptor");
+                    root.DeleteTask(&BSTR::from(path.as_str()), 0)?;
+                    Ok(format!("set {set:?}, now {now}, read anew {}, in its xml {noted}", if anew == now { "same".into() } else { anew }))
+                });
+                println!("{name} | {rights} | {how}: {answer:?}");
+            }
+        }
+    }
+}
