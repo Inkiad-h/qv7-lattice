@@ -56,8 +56,10 @@ fn is_there(item: &Item, pc: &Pc) -> bool {
 /// came from could have been changed. Gives what must stay inside it.
 fn agree<'a>(pc: &Pc, now: &'a [Found], item: &Item, options: Options) -> Result<&'a [WinPath], Problem> {
     let found = now.iter().find(|f| f.item == *item);
-    // By now it may go as a part of something larger.
-    let Some(found) = found.or_else(|| now.iter().find(|f| f.takes(item))) else {
+    // By now it may go as a part of something larger. That can also be something that
+    // must stay, and then it says nothing about an item that is gone by itself.
+    let larger = || now.iter().find(|f| f.takes(item)).filter(|_| is_there(item, pc));
+    let Some(found) = found.or_else(larger) else {
         // An uninstaller may have told Windows by now to delete it at the next restart.
         let goes_anyway = item.path().is_some_and(|p| pc.going_away.contains(p));
         return Err(if !goes_anyway && is_there(item, pc) { Problem::NotAgreed } else { Problem::Gone });

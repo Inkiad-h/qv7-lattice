@@ -28,9 +28,3 @@ jobs:
           foreach ($i in 1..60) { if ((Get-Content $out -Raw -ErrorAction SilentlyContinue) -match "ended") { break }; Start-Sleep 2 }
           Get-Content $out
           exit 0
-  rights:
-    runs-on: windows-2025
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: cargo test --locked -p remove --lib probe_rights -- --ignored --nocapture

@@ -132,51 +132,88 @@ pub fn create(path: &str, task: &Task) -> Result<(), Problem> {
             let _ = root.CreateFolder(&BSTR::from(folder), &none);
             let made = root.RegisterTask(&BSTR::from(path), &BSTR::from(task.xml.as_str()), TASK_CREATE.0, &none, &none, TASK_LOGON_TYPE(task.sign_in), &none)?;
             // Set afterwards, because otherwise Windows also writes them into the task.
-            // Windows adds what comes from the folder by itself, and refuses it here.
-            let own = own_rights(&task.rights);
-            for rights in [&own, &task.rights].into_iter().filter(|r| !r.is_empty()) {
-                if made.GetSecurityDescriptor(WHO_MAY).is_ok_and(|now| now.to_string() == task.rights) {
-                    break;
-                }
-                let _ = made.SetSecurityDescriptor(&BSTR::from(rights.as_str()), TASK_DONT_ADD_PRINCIPAL_ACE.0);
-            }
+            give_rights(&made, &task.rights);
             Ok(())
         }
     })
 }
 
-#[test]
-#[ignore = "makes a task, so only for machines that are thrown away"]
-fn probe_rights() {
-    assert!(std::env::var_os("GITHUB_ACTIONS").is_some(), "only for machines that are thrown away");
-    let xml = |who: &str| {
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo /><Triggers /><Principals><Principal id="Author">{who}<RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><Enabled>true</Enabled></Settings><Actions Context="Author"><Exec><Command>C:\Zorblax\zorblax.exe</Command></Exec></Actions></Task>"#
-        )
+/// The task has the plain rights that Windows gave it. Windows adds some entries by
+/// itself: those of the folder, and at the end one for the account the task runs as.
+/// So there are several ways to ask, and what comes out tells which one was right.
+fn give_rights(task: &IRegisteredTask, wanted: &str) {
+    if wanted.is_empty() {
+        return;
+    }
+    let now = || {
+        // SAFETY: a plain COM call that only reads.
+        unsafe { task.GetSecurityDescriptor(WHO_MAY) }.map(|t| t.to_string()).unwrap_or_default()
     };
+    let set = |rights: &str, how: i32| {
+        // SAFETY: a plain COM call on a task that was just made.
+        let answer = unsafe { task.SetSecurityDescriptor(&BSTR::from(rights), how) };
+        if cfg!(test) {
+            println!("    {rights} with {how}: {answer:?}, now {}", now());
+        }
+    };
+    let own = own_rights(wanted);
+    let but_last = match (wanted.rfind(";ID;"), own.rfind('(')) {
+        (Some(folder), Some(at)) if wanted.rfind('(') > Some(folder) => &own[..at],
+        _ => own.as_str(),
+    };
+    let ways = [(but_last, 0), (own.as_str(), TASK_DONT_ADD_PRINCIPAL_ACE.0), (own.as_str(), 0)];
+    let is_right = || now() == wanted;
+    if is_right() || ways.iter().filter(|(rights, _)| rights.contains('(')).any(|(rights, how)| {
+        set(rights, *how);
+        is_right()
+    }) {
+        return;
+    }
+    // None gave the same text. This one has at least all that was the task's own.
+    set(&own, TASK_DONT_ADD_PRINCIPAL_ACE.0);
+}
+
+#[test]
+fn a_task_comes_back_with_its_rights() {
+    let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+    if !(is("GITHUB_ACTIONS", "true") && is("RUNNER_ENVIRONMENT", "github-hosted")) {
+        println!("Skipped: it makes scheduled tasks, so only on a machine that is thrown away.");
+        return;
+    }
     let me = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap(), std::env::var("USERNAME").unwrap());
-    let people = [("system", "<UserId>S-1-5-18</UserId>".to_string(), 5), ("me", format!("<UserId>{me}</UserId><LogonType>InteractiveToken</LogonType>"), 3)];
+    let people = [("system", "<UserId>S-1-5-18</UserId>".to_string(), TASK_LOGON_SERVICE_ACCOUNT), ("me", format!("<UserId>{me}</UserId><LogonType>InteractiveToken</LogonType>"), TASK_LOGON_INTERACTIVE_TOKEN)];
+    let all = ["", "D:(A;;FX;;;SY)", "D:(A;;FX;;;SY)(A;;FR;;;LA)", "D:(A;;FX;;;AU)", "D:(A;;FRFX;;;AU)", "D:P(A;;FX;;;SY)(A;;FA;;;BA)"];
+    let mut wrong = Vec::new();
     for (name, who, sign_in) in people {
-        for (at, rights) in ["", "D:(A;;FX;;;SY)", "D:(A;;FX;;;SY)(A;;FR;;;LA)", "D:(A;;FR;;;LA)(A;;FX;;;SY)", "D:(A;;FRFX;;;SY)", "D:AI(A;;FX;;;SY)(A;;FR;;;LA)", "D:P(A;;FX;;;SY)(A;;FA;;;BA)", "D:(A;;FX;;;AU)", "D:(A;;FXFR;;;AU)"].iter().enumerate() {
-            for how in ["with it", "afterwards", "afterwards, flag 16"] {
-                let path = format!("\\zorblax-{name}-{at}");
-                let answer = with_service(|service| unsafe {
-                    let (root, none) = (service.GetFolder(&BSTR::from(r"\"))?, VARIANT::default());
-                    let first = if how == "with it" && !rights.is_empty() { VARIANT::from(*rights) } else { VARIANT::default() };
-                    let made = root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml(&who).as_str()), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_TYPE(sign_in), &first)?;
-                    let set = match how {
-                        "afterwards" => Some(made.SetSecurityDescriptor(&BSTR::from(*rights), 0)),
-                        "afterwards, flag 16" => Some(made.SetSecurityDescriptor(&BSTR::from(*rights), TASK_DONT_ADD_PRINCIPAL_ACE.0)),
-                        _ => None,
-                    };
-                    let now = made.GetSecurityDescriptor(WHO_MAY)?.to_string();
-                    let anew = root.GetTask(&BSTR::from(path.as_str()))?.GetSecurityDescriptor(WHO_MAY)?.to_string();
-                    let noted = made.Xml()?.to_string().contains("SecurityDescriptor");
-                    root.DeleteTask(&BSTR::from(path.as_str()), 0)?;
-                    Ok(format!("set {set:?}, now {now}, read anew {}, in its xml {noted}", if anew == now { "same".into() } else { anew }))
+        for (at, rights) in all.iter().enumerate() {
+            for how in [0, TASK_DONT_ADD_PRINCIPAL_ACE.0] {
+                let path = format!("\\zorblax-{name}-{at}-{how}");
+                let xml = format!(
+                    r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo /><Triggers /><Principals><Principal id="Author">{who}<RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><Enabled>true</Enabled></Settings><Actions Context="Author"><Exec><Command>C:\Zorblax\zorblax.exe</Command></Exec></Actions></Task>"#
+                );
+                println!("{name}, {rights:?}, {how}");
+                let made = with_service(|service| {
+                    // SAFETY: plain COM calls on objects we own.
+                    unsafe {
+                        let (root, none) = (service.GetFolder(&BSTR::from(r"\"))?, VARIANT::default());
+                        let made = root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml.as_str()), TASK_CREATE.0, &none, &none, sign_in, &none)?;
+                        if rights.is_empty() { Ok(()) } else { made.SetSecurityDescriptor(&BSTR::from(*rights), how) }
+                    }
                 });
-                println!("{name} | {rights} | {how}: {answer:?}");
+                let before = made.and_then(|()| read(&path));
+                let after = before.clone().and_then(|task| {
+                    println!("  was {}", task.rights);
+                    delete(&path)?;
+                    create(&path, &task)?;
+                    read(&path)
+                });
+                println!("  is  {:?}", after.as_ref().map(|t| &t.rights));
+                if before != after || before.is_err() {
+                    wrong.push(path.clone());
+                }
+                let _ = delete(&path);
             }
         }
     }
+    assert_eq!(wrong, Vec::<String>::new());
 }
