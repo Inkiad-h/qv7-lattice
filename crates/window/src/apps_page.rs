@@ -13,6 +13,7 @@ use gpui_winui::{
     Button, CheckBox, DropDownButton, Flyout, HyperlinkButton, InfoBar, InfoBarSeverity, ListView, MenuFlyout, MenuFlyoutItem, MenuFlyoutSeparator,
     ProgressRing, SelectionMode, SelectorBar, SelectorBarItem, ToggleMenuFlyoutItem, ToolTip, ToolTipExt,
 };
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// The columns behind the name.
@@ -134,7 +135,7 @@ impl Shell {
         if self.apps.is_choosing {
             let picked: Vec<Installed> = self.apps.all.iter().filter(|a| self.apps.picked.contains(&a.id)).cloned().collect();
             let text = if picked.is_empty() { "Nothing ticked yet".into() } else { words::count_and_size(picked.len(), "app", bytes(&picked)) };
-            let (go, stop) = (this.clone(), this);
+            let (go, stop, keep) = (this.clone(), this.clone(), this);
             out.push(look::semibold(total(text)).mr(px(4.)).text_color(color(keys::TEXT_FILL_COLOR_PRIMARY_BRUSH, cx)).into_any_element());
             if self.apps.view == View::Updates {
                 let start = Button::new("update-several").subtle().disabled(picked.is_empty()).content(icon_and_text(glyphs::DOWNLOAD, "Update"));
@@ -142,6 +143,9 @@ impl Shell {
             } else {
                 let start = Button::new("uninstall-several").subtle().disabled(picked.is_empty()).content(icon_and_text(glyphs::DELETE, "Uninstall"));
                 out.push(start.on_click(move |_, _, cx| go.update(cx, |this, cx| this.show_over(Some(Over::ConfirmSeveral), cx))).into_any_element());
+                let start = Button::new("back-up-several").subtle().disabled(picked.is_empty()).content(icon_and_text(glyphs::SAVE, "Back up"));
+                let ids: HashSet<String> = picked.iter().map(|a| a.id.clone()).collect();
+                out.push(start.on_click(move |_, _, cx| keep.update(cx, |this, cx| this.start_backup(Some(ids.clone()), cx))).into_any_element());
             }
             let cancel = Button::new("stop-choosing").subtle().content(icon_and_text(glyphs::CANCEL, "Cancel"));
             out.push(cancel.on_click(move |_, _, cx| stop.update(cx, |this, cx| this.choose_several(false, cx))).into_any_element());
@@ -539,7 +543,8 @@ impl Shell {
                 plain_icon_button("app-more", glyphs::MORE, "More").on_click(move |_, window, cx| flyout.show(window, cx))
             });
         let (reset, reset_id, reset_name) = (this.clone(), app.id.clone(), app.name.clone());
-        let (size, days) = (more.data.filter(|b| *b > 0), self.settings.days);
+        let size = more.data.filter(|b| *b > 0);
+        let undo = if self.settings.deletes { "They are permanently deleted, and you cannot undo this.".to_string() } else { format!("You can undo this for {} days.", self.settings.days) };
         // It opens from the menu, so what it points to cannot be seen.
         let reset = Flyout::new("reset")
             .placement(FlyoutPlacementMode::BottomEdgeAlignedLeft)
@@ -548,15 +553,16 @@ impl Shell {
             .target(|_, _, _| div().w(px(1.)).h(px(32.)))
             .content(move |_, _, cx| {
                 let size = size.map(|b| format!(", up to {}", words::size(b))).unwrap_or_default();
-                let text = format!("The app stays, but starts like new. Its settings, sign-ins and cache go{size}. Your own files stay. You can undo this for {days} days.");
+                let text = format!("The app stays, but starts like new. Its settings, sign-ins and cache go{size}. Your own files stay. {undo}");
                 let (go, id) = (reset.clone(), reset_id.clone());
                 let yes = Button::new("yes").accent().content("Reset").on_click(move |_, _, cx| go.update(cx, |this, cx| this.reset_app(&id, cx)));
                 question(format!("Reset {reset_name}?"), text.into(), yes, cx)
             });
         let reset = div().absolute().left_0().top_0().child(reset);
-        let (folder, copy, again, wants_reset) = (this.clone(), this.clone(), this.clone(), this);
-        let (id_1, id_2, id_3) = (app.id.clone(), app.id.clone(), app.id.clone());
+        let (folder, copy, again, back_up, wants_reset) = (this.clone(), this.clone(), this.clone(), this.clone(), this);
+        let (id_1, id_2, id_3, id_4) = (app.id.clone(), app.id.clone(), app.id.clone(), app.id.clone());
         menu = menu.item(MenuFlyoutItem::new("Open its folder").icon(glyphs::FOLDER_OPEN).on_click(move |_, cx| folder.update(cx, |this, cx| this.open_folder_of(&id_1, cx))));
+        menu = menu.item(MenuFlyoutItem::new("Back up").icon(glyphs::SAVE).on_click(move |_, cx| back_up.update(cx, |this, cx| this.start_backup(Some([id_4.clone()].into()), cx))));
         if more.can_install_again {
             menu = menu.item(MenuFlyoutItem::new("Install again").icon(glyphs::DOWNLOAD).on_click(move |_, cx| again.update(cx, |this, cx| this.install_again(&id_2, cx))));
         }

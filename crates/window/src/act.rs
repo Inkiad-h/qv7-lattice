@@ -7,7 +7,7 @@ use engine::count::Counted;
 use engine::list::folder_of;
 use engine::work::{At, Ended, Removed, until};
 use engine::{Again, Choice, Left, Listed, Work, details, picture, run, watching, words};
-use gpui::{ClipboardItem, Context, SharedString};
+use gpui::{AppContext, ClipboardItem, Context, SharedString};
 use rules::Item;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -46,6 +46,11 @@ fn read_logos(apps: &[Listed], work: &Work, tell: Tell<Vec<(String, Logo)>>) {
     });
 }
 
+/// While OCD does something, instead of the user.
+fn is_waiting(stage: &Stage) -> bool {
+    matches!(stage, Stage::Saving | Stage::Uninstalling { .. } | Stage::Looking { .. } | Stage::Queue | Stage::Removing { .. })
+}
+
 impl Works for Shell {
     fn engine(&self) -> Option<Arc<Work>> {
         self.work.clone()
@@ -56,10 +61,7 @@ impl Works for Shell {
         (self.news.is_looking, self.news.is_at_work, self.news.now) = (false, false, None);
         self.news.queue.clear();
         self.news.doing.clear();
-        if let Some(plan) = &mut self.plan {
-            plan.is_at_work = false;
-        }
-        let is_waiting = |stage: &Stage| matches!(stage, Stage::Saving | Stage::Uninstalling { .. } | Stage::Looking { .. } | Stage::Queue | Stage::Removing { .. });
+        self.backups.broke();
         match self.flow.as_mut().filter(|f| self.route == Route::Flow && is_waiting(&f.stage)) {
             Some(flow) => flow.stage = Stage::Failed("OCD made a mistake and had to stop this.".into()),
             None => self.tell(false, "Something went wrong here", "OCD made a mistake and had to stop this. Please try it again.", cx),
@@ -95,6 +97,7 @@ impl Shell {
         }
         self.read_apps(cx);
         self.read_kept(cx);
+        self.read_backups(cx);
         self.work(
             cx,
             |work| {
@@ -110,14 +113,24 @@ impl Shell {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.read_kept(cx);
+                this.read_backups(cx);
                 this.look_if_due(cx);
             }
         })
         .detach();
     }
 
-    /// Opens the review of these files, as the small window asks for.
+    /// Opens the review of these files, as the small window asks for, or a backup that
+    /// somebody has opened in Windows.
     pub fn show_files(&mut self, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let is_backup = |f: &std::path::PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case(engine::backup::END));
+        if let Some(file) = files.iter().find(|f| is_backup(f)) {
+            // The first page waits for an answer.
+            if self.route != Route::Welcome {
+                self.open_backup(file.clone(), cx);
+            }
+            return;
+        }
         if files.is_empty() {
             return;
         }
@@ -256,6 +269,10 @@ impl Shell {
         let can_install_again = self.find(id).is_some_and(|l| l.again.is_some());
         let can_reset = self.find(id).is_some_and(engine::reset::can_reset);
         self.apps.open = Some(Details { id: id.into(), can_install_again, can_reset, ..Default::default() });
+        #[cfg(feature = "show")]
+        if self.work.is_none() {
+            self.apps.open = Some(crate::sample::details(id));
+        }
         cx.notify();
         let (all, id) = (self.listed.clone(), id.to_string());
         self.work(
@@ -344,6 +361,7 @@ impl Shell {
         let past = || self.history.iter().find(|p| p.app_id == id && p.again.is_some()).map(|p| (p.app.clone(), p.again.clone()));
         let Some((name, Some(again))) = app.or_else(past) else { return };
         let is_quiet = matches!(again, Again::Winget(_));
+        let can_undo = self.history.iter().any(|p| p.app_id == id && p.fate == Fate::Kept);
         self.show_over(None, cx);
         if is_quiet {
             self.tell(true, format!("Installing {name}"), "Winget does the work. This can take a few minutes.", cx);
@@ -354,7 +372,7 @@ impl Shell {
             move |this, result, cx| match result {
                 Err(why) => this.tell(false, format!("{name} could not be installed"), sentence(&why), cx),
                 Ok(()) if is_quiet => {
-                    this.tell(true, format!("{name} is installed again"), "If you removed its settings, Undo in the history brings them back.", cx);
+                    this.tell(true, format!("{name} is installed again"), if can_undo { "If you removed its settings, Undo in the history brings them back." } else { "" }, cx);
                     this.read_apps(cx);
                 }
                 Ok(()) => {}
@@ -378,8 +396,15 @@ impl Shell {
                 this.read_apps(cx);
                 match result {
                     Err(why) => this.tell(false, format!("{name} was not reset"), sentence(&why), cx),
-                    Ok(done) if done.stayed.is_empty() => this.tell(true, format!("{name} starts like new"), format!("{} moved away. Undo in the history brings it back.", words::size(done.bytes)), cx),
-                    Ok(done) => this.tell(false, format!("{name} was reset, but not completely"), format!("{} stayed, because something uses it. Undo in the history brings the rest back.", words::count(done.stayed.len(), "item")), cx),
+                    Ok(done) if done.stayed.is_empty() => {
+                        let size = words::size(done.bytes);
+                        let text = if done.number.is_some() { format!("{size} moved to the leftover trash. Undo in the history brings it back.") } else { format!("{size} permanently deleted.") };
+                        this.tell(true, format!("{name} starts like new"), text, cx);
+                    }
+                    Ok(done) => this.tell(false, format!("{name} was reset, but not completely"), {
+                        let back = if done.number.is_some() { " Undo in the history brings the rest back." } else { "" };
+                        format!("{} stayed, because something uses it.{back}", words::count(done.stayed.len(), "item"))
+                    }, cx),
                 }
                 // How much it keeps is another number now.
                 if this.apps.open.as_ref().is_some_and(|o| o.id == id) {
@@ -656,6 +681,7 @@ impl Shell {
                 flow.rest.push((i, one.rest));
             }
         }
+        let until = flow.undo.values().any(|numbers| !numbers.is_empty()).then_some(until);
         let left: usize = flow.rest.iter().map(|(_, items)| items.len()).sum();
         flow.stage = match () {
             _ if left == 0 && flow.is_part && flow.has_more() => Stage::Review,
@@ -727,7 +753,7 @@ impl Shell {
             |this, result, cx| match result {
                 Ok(()) => {
                     this.close_ending(cx);
-                    this.tell(true, "They go after the next restart", "OCD removes them when you sign in again. You can undo that too.", cx);
+                    this.tell(true, "They go after the next restart", if this.settings.deletes { "OCD permanently deletes them when you sign in again." } else { "OCD removes them when you sign in again. You can undo that too." }, cx);
                 }
                 Err(problem) => this.tell(false, "This could not be noted", problem.sentence(), cx),
             },
@@ -795,8 +821,8 @@ impl Shell {
     }
 
     pub fn undo(&mut self, number: u64, cx: &mut Context<Self>) {
-        let is_reset = self.history.iter().any(|p| p.number == number && p.is_reset);
-        self.undo_all(vec![number], if is_reset { "Its old settings are back" } else { "The leftovers are back" }, |_, _, _| {}, cx);
+        let is_old = self.history.iter().any(|p| p.number == number && (p.is_reset || p.is_restore));
+        self.undo_all(vec![number], if is_old { "Its old settings are back" } else { "The leftovers are back" }, |_, _, _| {}, cx);
     }
 
     pub fn undo_last(&mut self, cx: &mut Context<Self>) {
@@ -880,6 +906,50 @@ impl Shell {
                         _ = work.shelf.save_settings(&this.settings);
                     }
                     this.tell(false, "The setting could not be saved", sentence(&why), cx);
+                }
+            },
+        );
+    }
+
+    /// Shows how OCD asks, with an app that does not exist.
+    pub fn show_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.asks_in_window {
+            return crate::small::preview_notification();
+        }
+        if let Some(old) = self.preview.take() {
+            _ = old.update(cx, |_, window, _| window.remove_window());
+        }
+        let settings = self.settings.clone();
+        let small = cx.new(|_| crate::small::Small::preview(settings));
+        let opened = crate::open_small(cx, small);
+        cx.spawn(async move |this, cx| {
+            if let Ok(window) = opened.await {
+                _ = this.update(cx, |this, _| this.preview = Some(window));
+            }
+        })
+        .detach();
+    }
+
+    /// Closes OCD and everything of it in the background.
+    pub fn quit(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(work) = &self.work else { return cx.quit() };
+        let is_busy = self.flow.as_ref().is_some_and(|f| is_waiting(&f.stage))
+            || self.is_undoing
+            || self.is_resetting
+            || self.news.is_at_work
+            || self.backups.is_at_work();
+        if is_busy {
+            return self.tell(false, "OCD is still at work", "Quit when it is done, so that nothing stays half finished.", cx);
+        }
+        work.shelf.save_place(crate::place::now(window));
+        self.work(
+            cx,
+            |_| watching::quit(),
+            |this, is_over, cx| {
+                if is_over {
+                    cx.quit();
+                } else {
+                    this.tell(false, "OCD still runs in the background", "The part that notices uninstalls did not stop. Try again in a moment.", cx);
                 }
             },
         );

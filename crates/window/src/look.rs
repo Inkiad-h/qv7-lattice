@@ -187,18 +187,21 @@ pub enum Mood {
 }
 
 impl Logo {
+    fn from_png(bytes: &[u8]) -> Option<image::RgbaImage> {
+        let mut points = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.into_rgba8();
+        // The window wants blue first.
+        points.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        Some(points)
+    }
+
     /// Makes it ready to be drawn. This takes time, so it is not done in the window's
     /// own thread.
     pub fn from_picture(picture: engine::picture::Picture) -> Option<Logo> {
         use engine::picture::Picture;
         let points = match picture {
             Picture::Points { width, height, data } => image::RgbaImage::from_raw(width, height, data)?,
-            Picture::File(file) => {
-                let mut points = image::load_from_memory_with_format(&std::fs::read(file).ok()?, image::ImageFormat::Png).ok()?.into_rgba8();
-                // The window wants blue first.
-                points.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-                points
-            }
+            Picture::File(file) => Self::from_png(&std::fs::read(file).ok()?)?,
+            Picture::Png(bytes) => Self::from_png(&bytes)?,
         };
         Some(Logo::Picture(Arc::new(RenderImage::new(vec![image::Frame::new(points)]))))
     }

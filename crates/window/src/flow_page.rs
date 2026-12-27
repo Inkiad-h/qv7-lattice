@@ -207,15 +207,15 @@ impl Shell {
         let gone = if flow.is_older { "They are gone".into() } else if several { format!("{name} are gone") } else { format!("{name} is gone") };
         match &flow.stage {
             Stage::Done { items, bytes, until } => {
-                let text = format!(
-                    "{} removed, {}. Until {} you can undo this. Undo brings back the leftovers, not the app itself.",
-                    words::count(*items, "leftover"),
-                    words::size(*bytes),
-                    until.long()
-                );
-                let text = if *bytes == 0 { text.replacen(", 1 KB", "", 1) } else { text };
+                let size = if *bytes == 0 { String::new() } else { format!(", {}", words::size(*bytes)) };
+                let count = words::count(*items, "leftover");
+                let Some(until) = until else {
+                    let text = format!("{count} permanently deleted{size}.");
+                    return message(sign(Mood::Good), gone, text, vec![button("done", "Done", Shell::close_ending).accent().into_any_element()], cx);
+                };
+                let text = format!("{count} removed{size}. Until {} you can undo this. Undo brings back the leftovers, not the app itself.", until.long());
                 let this = cx.entity();
-                let free = Shell::link("free", "Free the space now", move |cx| this.update(cx, |this, cx| this.show_over(Some(Over::FreeSpace), cx)));
+                let free = Shell::link("free", "Empty leftover trash", move |cx| this.update(cx, |this, cx| this.show_over(Some(Over::FreeSpace), cx)));
                 let buttons = vec![
                     button("done", "Done", Shell::close_ending).accent().into_any_element(),
                     button("undo", "Undo", Shell::undo_last).disabled(self.is_undoing).into_any_element(),
@@ -231,7 +231,7 @@ impl Shell {
                 let left = of.saturating_sub(*gone);
                 let head = div().child(strong(format!("{} still here", if left == 1 { "1 item is".into() } else { format!("{left} items are") }), cx)).child(caption("Nothing is broken. They can go when nothing uses them any more.", cx));
                 let list = gpui_winui::ScrollView::new("stayed").max_h(px(260.)).w_full().child(div().flex().flex_col().gap(px(4.)).children(flow.stayed.iter().map(line)));
-                let text = if *gone == 0 { String::new() } else { format!("You can undo this until {}.", until.long()) };
+                let text = until.filter(|_| *gone > 0).map(|day| format!("You can undo this until {}.", day.long())).unwrap_or_default();
                 let buttons = vec![
                     button("restart", "Remove at next restart", Shell::remove_at_restart).accent().into_any_element(),
                     button("again", "Try again", Shell::try_removal_again).into_any_element(),
@@ -336,7 +336,7 @@ impl Shell {
             .gap(px(8.))
             .border_t_1()
             .border_color(color(keys::DIVIDER_STROKE_COLOR_DEFAULT_BRUSH, cx))
-            .child(div().flex_1().min_w_0().child(strong(total, cx)).child(caption(format!("You can undo this for {} days", self.settings.days), cx)))
+            .child(div().flex_1().min_w_0().child(strong(total, cx)).child(caption(if self.settings.deletes { "Permanently deleted. You cannot undo this.".into() } else { format!("You can undo this for {} days", self.settings.days) }, cx)))
             .child(go.on_click(move |_, _, cx| this.update(cx, |this, cx| this.remove_ticked(None, cx))))
             .child(Button::new("keep-all").content(if flow.is_older { "Close" } else { "Keep all" }).on_click(move |_, _, cx| later.update(cx, |this, cx| this.keep_all(cx))));
         div().flex_1().min_h_0().w_full().flex().flex_col().child(self.scrolling("review", content, window)).child(bar).into_any_element()
@@ -374,10 +374,11 @@ impl Shell {
                 if flow.back.contains(&i) {
                     return out.child(heading("Brought back".into(), div().into_any_element())).into_any_element();
                 }
-                let undo = Button::new("undo").disabled(self.is_undoing || flow.undo.get(&i).is_none_or(Vec::is_empty) && !flow.lefts.is_empty()).content("Undo").accessibility_label(format!("Undo for {}", section.app));
+                let can_undo = flow.lefts.is_empty() || flow.undo.get(&i).is_some_and(|numbers| !numbers.is_empty());
+                let undo = Button::new("undo").disabled(self.is_undoing).content("Undo").accessibility_label(format!("Undo for {}", section.app));
                 let undo = undo.on_click(move |_, _, cx| this.update(cx, |this, cx| this.undo_section(i, cx)));
                 let size = if *bytes == 0 { String::new() } else { format!(", {}", words::size(*bytes)) };
-                return out.child(heading(format!("{} removed{size}", words::count(*n, "leftover")), undo.into_any_element())).into_any_element();
+                return out.child(heading(format!("{} removed{size}", words::count(*n, "leftover")), if can_undo { undo.into_any_element() } else { div().into_any_element() })).into_any_element();
             }
             let go = Button::new("remove-section").disabled(count == 0).content(format!("Remove {}", words::count(count, "leftover")));
             let go = go.accessibility_label(format!("Remove {} of {}", words::count(count, "leftover"), section.app));

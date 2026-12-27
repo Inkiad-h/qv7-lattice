@@ -15,7 +15,7 @@ pub mod services;
 mod step;
 pub mod tasks;
 
-pub use batch::{Batch, Home, Removal, Scope, forget, forget_in, free_id, removals, undo, undo_in};
+pub use batch::{Batch, Home, Removal, Scope, forget, forget_in, free_id, removals, things, undo, undo_in};
 pub use problem::Problem;
 pub use rights::use_admin_rights;
 

@@ -19,11 +19,15 @@ pub enum Route {
     Leftovers,
     History,
     Settings,
+    About,
     Welcome,
     /// An uninstall or a review, from any of the pages.
     Flow,
-    /// Apps from a saved list.
-    FromList,
+    Backup,
+    /// Choosing apps for a backup, and making it.
+    BackUp,
+    /// What is in a backup.
+    Restore,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,10 +87,7 @@ pub struct Details {
 /// How far one app is that is installed or updated.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Doing {
-    /// Only in a list from another PC, where one chooses first.
-    Ticked(bool),
     At(engine::updates::Step),
-    Done { needs_restart: bool },
     Failed(SharedString),
 }
 
@@ -140,8 +141,9 @@ pub enum Stage {
     Queue,
     Review,
     Removing { done: usize, of: usize },
-    Done { items: usize, bytes: u64, until: Day },
-    SomeStayed { gone: usize, of: usize, until: Day },
+    /// Without a day, it is gone and cannot be undone.
+    Done { items: usize, bytes: u64, until: Option<Day> },
+    SomeStayed { gone: usize, of: usize, until: Option<Day> },
     NeedsPermission { gone: usize, left: usize },
     NothingLeft,
     StillInstalled,

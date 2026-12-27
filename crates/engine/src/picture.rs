@@ -14,14 +14,17 @@ const SIZE: i32 = 64;
 pub enum Picture {
     /// A PNG file.
     File(PathBuf),
+    /// What is in a PNG file.
+    Png(Vec<u8>),
     /// Blue, green, red and how solid it is, for each point.
     Points { width: u32, height: u32, data: Vec<u8> },
 }
 
 impl Picture {
-    fn to_bytes(&self) -> Option<Vec<u8>> {
+    pub(crate) fn to_bytes(&self) -> Option<Vec<u8>> {
         match self {
             Picture::File(file) => std::fs::read(file).ok(),
+            Picture::Png(bytes) => Some(bytes.clone()),
             Picture::Points { width, height, data } => {
                 let mut out = b"OCDP".to_vec();
                 out.extend(width.to_le_bytes());
@@ -33,13 +36,20 @@ impl Picture {
     }
 
     fn from_file(file: &Path) -> Option<Picture> {
-        let bytes = std::fs::read(file).ok()?;
+        Picture::from_bytes(std::fs::read(file).ok()?)
+    }
+
+    /// They may come from somebody else, so a picture that is too large is none.
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Option<Picture> {
+        const LARGEST: u32 = 1024;
         let Some(rest) = bytes.strip_prefix(b"OCDP") else {
-            return bytes.starts_with(b"\x89PNG").then(|| Picture::File(file.into()));
+            let side = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+            let is_fine = bytes.starts_with(b"\x89PNG") && side(16)? <= LARGEST && side(20)? <= LARGEST;
+            return is_fine.then_some(Picture::Png(bytes));
         };
         let number = |at: usize| Some(u32::from_le_bytes(rest.get(at..at + 4)?.try_into().ok()?));
         let (width, height, data) = (number(0)?, number(4)?, rest.get(8..)?.to_vec());
-        (width <= 1024 && height <= 1024 && data.len() == (width * height * 4) as usize).then_some(Picture::Points { width, height, data })
+        (width <= LARGEST && height <= LARGEST && data.len() == (width * height * 4) as usize).then_some(Picture::Points { width, height, data })
     }
 }
 

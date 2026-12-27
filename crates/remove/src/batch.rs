@@ -242,6 +242,11 @@ pub fn removals(home: &Home) -> Vec<Removal> {
     out.into_values().collect()
 }
 
+/// What this removal took, as far as this user may know.
+pub fn things(home: &Home, id: u64) -> Vec<Item> {
+    home.read(Scope::User, id).map(|content| content.open.iter().map(|(_, step)| step.item()).collect()).unwrap_or_default()
+}
+
 /// The parts of this removal that we can reach. The machine's part is an error
 /// when it is there and we are no administrator.
 fn parts(home: &Home, id: u64, scopes: &[Scope]) -> Result<Vec<(Scope, journal::Content)>, Problem> {

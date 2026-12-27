@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [features]
 # Shows every page with made-up apps and takes a picture of each. For GitHub.
-show = []
+show = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 engine.workspace = true
@@ -28,6 +28,8 @@ gpui-winui = { version = "=0.1.0", default-features = false, features = [
 async-channel = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

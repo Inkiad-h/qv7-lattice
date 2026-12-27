@@ -5,7 +5,7 @@ mod apps;
 mod chain;
 mod claims;
 mod corners;
-mod folders;
+pub mod folders;
 mod look;
 mod naming;
 pub mod older;

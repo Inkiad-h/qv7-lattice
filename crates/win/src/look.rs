@@ -88,6 +88,22 @@ fn your_folder_of(places: &Places, path: &WinPath) -> Option<String> {
     names.iter().find(|n| !PERHAPS_THE_PROGRAMS.contains(&n.as_str())).or(names.first()).cloned()
 }
 
+/// Where people keep the history of what they write.
+const HISTORIES: &[&str] = &[".git", ".hg", ".svn"];
+
+/// True outside the places where apps keep things. In those, an app may have fetched
+/// such a folder itself, for example a plug-in.
+fn may_hold_projects(places: &Places, path: &WinPath) -> bool {
+    let of_apps = [&places.app_data, &places.program_data, &places.program_files, &places.temp];
+    !of_apps.into_iter().flatten().any(|p| path.is_same_or_inside(p))
+}
+
+/// The folder with the history of a project around this place. Whoever builds an app
+/// has it registered from there, and all of it is their work.
+fn project_around(path: &WinPath) -> Option<PathBuf> {
+    Path::new(path.as_str()).ancestors().take(20).flat_map(|p| HISTORIES.iter().map(|h| p.join(h))).find(|p| p.exists())
+}
+
 /// Names that say no more than "files", so they count only in a program folder.
 const PERHAPS_YOURS: &[&str] = &["docs", "exports", "my files", "output"];
 
@@ -106,6 +122,8 @@ struct Walk<'a> {
     is_own_place: bool,
     /// Something that is not a normal file or folder, such as a link.
     odd: bool,
+    /// A project of the user could be here.
+    has_projects: bool,
     /// In a program folder, only files changed after this moment can be the user's.
     installed: Option<SystemTime>,
     stop: &'a dyn Fn() -> bool,
@@ -131,6 +149,9 @@ impl Walk<'_> {
             };
             let name = entry.file_name().to_string_lossy().to_lowercase();
             self.newest = self.newest.into_iter().chain(info.modified()).chain(info.created()).max();
+            if self.has_projects && HISTORIES.contains(&name.as_str()) {
+                self.user_file.get_or_insert_with(|| entry.path());
+            }
             if info.is_dir() && !is_link(&info) {
                 let is_yours = |list: &[&str]| list.contains(&name.as_str());
                 let is_yours = is_yours(YOUR_FOLDERS) || (self.installed.is_some() && is_yours(PERHAPS_YOURS));
@@ -228,15 +249,19 @@ pub fn look(item: &Item, kind: Option<Kind>, c: &Context) -> (Facts, Size) {
             if facts.is_link {
                 return (facts, size);
             }
+            let has_projects = c.program_folder.is_none() && may_hold_projects(c.places, path);
+            if has_projects && let Some(history) = project_around(path) {
+                facts.user_file = Some(history.to_string_lossy().into_owned());
+            }
             facts.running = c.running.iter().find(|r| r.is_same_or_inside(path)).map(|r| r.name().to_string());
             if info.is_dir() {
                 let (yours, new_folders) = Default::default();
                 let is_own_place = c.program_folder.is_some() || path.key().contains(r"\VIRTUALSTORE\");
-                let mut walk = Walk { size, user_file: None, newest: info.modified().ok(), yours, new_folders, own_ends: c.own_ends, is_own_place, odd: false, installed: c.program_folder, stop: c.stop };
+                let mut walk = Walk { size, user_file: None, newest: info.modified().ok(), yours, new_folders, own_ends: c.own_ends, is_own_place, odd: false, has_projects, installed: c.program_folder, stop: c.stop };
                 let outer = your_folder_of(c.places, path).filter(|_| c.program_folder.is_none());
                 walk.folder(path.as_str().as_ref(), outer.as_deref());
                 size = walk.size.clone();
-                facts.user_file = walk.user_file.take().map(|file| file.strip_prefix(path.as_str()).unwrap_or(&file).to_string_lossy().into_owned());
+                facts.user_file = walk.user_file.take().map(|file| file.strip_prefix(path.as_str()).unwrap_or(&file).to_string_lossy().into_owned()).or(facts.user_file);
                 facts.rests = !size.partial && is_long_ago(walk.newest);
                 facts.is_empty = !walk.odd && size.files == 0 && !size.partial;
                 if c.program_folder.is_some()
@@ -362,6 +387,31 @@ mod tests {
         std::fs::remove_file(folder.join(r"WebView2\UserData\EBWebView\letter.docx")).unwrap();
         write(r"saves\EBWebView\1.json");
         assert!(finds().is_some(), "only the browser's own folder is meant");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Found on a PC where the app itself is written: its source code was safe to remove.
+    #[test]
+    fn a_project_is_the_users() {
+        let folder = std::env::temp_dir().join(format!("look-project-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join(r"app\src")).unwrap();
+        std::fs::create_dir_all(folder.join(r"app\.git")).unwrap();
+        for file in [r"app\src\main.rs", r"app\.git\HEAD"] {
+            std::fs::write(folder.join(file), "x").unwrap();
+        }
+        let at = |path: &str| WinPath::parse(folder.join(path).to_str().unwrap()).unwrap();
+        let (places, ends) = (Places::default(), BTreeSet::new());
+        let finds = |places: &Places, item: Item| {
+            let context = Context { places, running: &[], program_folder: None, own_ends: &ends, app_name: "Foo", publisher: "", arrived: false, stop: &|| false };
+            look(&item, None, &context).0.user_file
+        };
+        assert_eq!(finds(&places, Item::Folder(at("app"))).as_deref(), Some(".git"));
+        for inside in [Item::Folder(at(r"app\src")), Item::File(at(r"app\src\main.rs"))] {
+            assert!(finds(&places, inside).is_some_and(|f| f.ends_with(r"app\.git")));
+        }
+        // An app fetched it itself.
+        let fetched = Places { app_data: vec![at("")], ..Default::default() };
+        assert_eq!(finds(&fetched, Item::Folder(at("app"))), None);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

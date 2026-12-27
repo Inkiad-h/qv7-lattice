@@ -38,3 +38,13 @@ strip = true
 # Tests read a whole PC several times, which takes long without any optimising.
 [profile.dev]
 opt-level = 1
+
+# For `design.ps1`: a change must be on the screen soon, so the window's own code is
+# not optimised, and nothing can be debugged.
+[profile.design]
+inherits = "dev"
+debug = false
+incremental = true
+
+[profile.design.package.window]
+opt-level = 0

@@ -33,6 +33,7 @@ Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
+ChangesAssociations=yes
 ; The notes about apps belong to the person who installs and uninstalls OCD.
 UsedUserAreasWarning=no
 
@@ -50,6 +51,13 @@ Source: "{#From}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\ocd-window.exe"
+
+[Registry]
+; A double click on a backup opens it.
+Root: HKA; Subkey: "Software\Classes\.ocdbackup"; ValueType: string; ValueName: ""; ValueData: "{#Name}.Backup"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#Name}.Backup"; ValueType: string; ValueName: ""; ValueData: "{#Name} backup"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#Name}.Backup\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ocd-window.exe,0"
+Root: HKA; Subkey: "Software\Classes\{#Name}.Backup\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ocd-window.exe"" --open ""%1"""
 
 [Run]
 ; After an update, the catcher goes on if it was on before.
@@ -155,7 +163,7 @@ begin
   Machine := ExpandConstant('{commonappdata}\{#Name}');
   Forget := True;
   if DirExists(User + '\removed') or DirExists(Machine + '\removed') then
-    Forget := SuppressibleMsgBox('OCD still keeps leftovers that it removed, so that you can undo that. Delete them for good?' + #13#10#13#10 +
+    Forget := SuppressibleMsgBox('There are still leftovers in the leftover trash of OCD, so that you can undo. Delete them permanently?' + #13#10#13#10 +
       'If you choose No, they stay until you install OCD again.', mbConfirmation, MB_YESNO, IDYES) = IDYES;
   if Forget then
   begin

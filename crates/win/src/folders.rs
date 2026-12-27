@@ -23,6 +23,15 @@ fn known(id: &GUID) -> Option<WinPath> {
     text.and_then(|t| WinPath::parse(&t))
 }
 
+/// These two came later than the old numbers.
+pub fn downloads() -> Option<WinPath> {
+    known(&FOLDERID_Downloads)
+}
+
+pub fn saved_games() -> Option<WinPath> {
+    known(&FOLDERID_SavedGames)
+}
+
 /// This PC's folders, plus lookups for old folder numbers and variables.
 pub struct Folders {
     pub places: Places,
@@ -86,6 +95,8 @@ impl Folders {
         let id = match number {
             0x02 => &FOLDERID_Programs,
             0x05 => &FOLDERID_Documents,
+            0x0D => &FOLDERID_Music,
+            0x0E => &FOLDERID_Videos,
             0x07 => &FOLDERID_Startup,
             0x0B => &FOLDERID_StartMenu,
             0x10 => &FOLDERID_Desktop,
@@ -99,6 +110,7 @@ impl Folders {
             0x26 if is_32_bit => return self.program_files_32.clone(),
             0x26 => return self.program_files.clone(),
             0x28 => return self.home.clone(),
+            0x27 => &FOLDERID_Pictures,
             0x2A => return self.program_files_32.clone(),
             0x2E => &FOLDERID_PublicDocuments,
             _ => return None,

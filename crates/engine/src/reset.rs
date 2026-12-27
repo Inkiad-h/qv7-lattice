@@ -43,8 +43,15 @@ fn is_data(found: &Found, known: &Known, pc: &Pc) -> bool {
 }
 
 impl Work {
-    /// The way back is in the history. The error is a sentence.
+    /// The way back is in the history, unless the user wants no leftover trash. The
+    /// error is a sentence.
     pub fn reset(&self, app: &Listed, again: Option<Again>) -> Result<Removed, String> {
+        let mut removed = self.reset_and_keep(app, again)?;
+        self.skip_trash(std::iter::once(&mut removed));
+        Ok(removed)
+    }
+
+    fn reset_and_keep(&self, app: &Listed, again: Option<Again>) -> Result<Removed, String> {
         let name = &app.app.name;
         if !can_reset(app) {
             return Err("Windows resets this app itself. Look for it in the settings of Windows, under Apps.".into());
@@ -86,7 +93,10 @@ impl Work {
     /// Before the old settings come back, the ones made since then move away. Nothing is
     /// lost: they have a line of their own in the history.
     pub(crate) fn make_room(&self, number: u64) -> Result<(), Problem> {
-        let Some(past) = self.shelf.history().into_iter().find(|p| p.number == number && p.is_reset && p.fate == Fate::Kept) else { return Ok(()) };
+        let Some(past) = self.shelf.history().into_iter().find(|p| p.number == number && (p.is_reset || p.is_restore) && p.fate == Fate::Kept) else { return Ok(()) };
+        if past.is_restore {
+            return self.make_room_again(&past);
+        }
         let list = List::read();
         // When the app is gone, nothing is in the way.
         let Some(app) = list.apps.iter().find(|l| l.app.id == past.app_id) else { return Ok(()) };
@@ -95,7 +105,7 @@ impl Work {
             return Err(Problem::InUse);
         }
         // It may not have been started since then.
-        _ = self.reset(app, past.again);
+        _ = self.reset_and_keep(app, past.again);
         Ok(())
     }
 

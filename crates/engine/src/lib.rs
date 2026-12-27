@@ -2,7 +2,7 @@
 //! window looks like, so all of it can be tested without one.
 pub mod admin;
 pub mod app;
-pub mod carry;
+pub mod backup;
 pub mod count;
 pub mod details;
 mod games;

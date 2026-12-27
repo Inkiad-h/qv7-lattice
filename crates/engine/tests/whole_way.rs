@@ -1,6 +1,7 @@
 //! Goes the whole way with real apps: list, uninstall, review, remove, undo. It
 //! installs and uninstalls things, so it only runs on a machine that is thrown away
 //! afterwards, and only when it is asked for by name.
+use engine::backup::{self, Choices, Ended as Restored, Restoring, Wish};
 use engine::keep::Fate;
 use engine::work::Ended;
 use engine::{Again, Left, List, Listed, Origin, Work, run};
@@ -186,6 +187,19 @@ fn older_apps() {
     assert!(!is_in_registry(RUN, "Lamp Helper") && is_in_registry(RUN, "Of Windows") && !run_program(&["sc", "query", "PaperLampService"]));
     println!("undo: {:?}", work.undo(removed.number.unwrap()));
     assert!(old.exists() && is_in_registry(RUN, "Lamp Helper") && run_program(&["sc", "query", "PaperLampService"]));
+
+    // The same without the leftover trash. What was in it before stays.
+    let kept = |work: &Work| work.shelf.history().iter().filter(|p| p.fate == Fate::Kept).count();
+    let before = kept(&work);
+    work.shelf.save_settings(&engine::keep::Settings { deletes: true, ..work.shelf.settings() }).unwrap();
+    let left = show_all("once more").expect("it is all back");
+    let out = work.remove_many(std::slice::from_ref(&left), vec![(0, wanted.clone())], &Default::default(), &AtomicBool::new(false), &|_| {});
+    println!("{out:?}");
+    assert_eq!((out[0].1.gone, out[0].1.number), (wanted.len(), None));
+    assert!(!old.exists() && !is_in_registry(RUN, "Lamp Helper"));
+    let last = work.shelf.history().remove(0);
+    assert!(matches!(last.fate, Fate::Deleted(_)) && kept(&work) == before);
+    assert!(work.undo(last.number).is_err(), "nothing of it is left");
 }
 
 #[test]
@@ -276,8 +290,7 @@ fn the_whole_way() {
     }
 }
 
-/// An old version becomes a new one, an app starts like new, and a list of apps comes
-/// back, all through winget.
+/// An old version becomes a new one, and an app starts like new.
 #[test]
 #[ignore]
 fn newer_and_like_new() {
@@ -333,19 +346,96 @@ fn newer_and_like_new() {
     assert_eq!(std::fs::read_to_string(settings.join("config.xml")).unwrap(), "old");
     assert_eq!(work.shelf.history().iter().filter(|p| p.is_reset && p.fate == Fate::Kept).count(), 1, "the newer ones are kept as well");
 
-    let file = std::env::temp_dir().join(engine::carry::usual_name());
-    let count = engine::carry::save(&file, &List::read().apps).unwrap();
-    let back = engine::carry::read(&file, &[]).unwrap();
-    println!("{count} apps in {:?}, {} easy, {} not", file.file_name(), back.easy.len(), back.yourself.len());
-    back.easy.iter().for_each(|a| println!("  {}: {:?}{}", a.name, a.again, a.odd_package().map_or("", |_| " ODD")));
-    back.yourself.iter().for_each(|a| println!("  {}: {:?}", a.name, a.website));
-    let same = engine::carry::read(&file, &List::read().apps).unwrap();
-    assert!(same.here == same.all && same.easy.is_empty(), "all of them are here: {same:?}");
-
     // A Store app without the window of the Store. A server may not have the Store at all.
     let start = Instant::now();
     let ended = run::install_quietly(&Again::Store("Microsoft.WindowsCalculator_8wekyb3d8bbwe".into()), &never, &|step| println!("  {} ms: {step:?}", start.elapsed().as_millis()));
     println!("a Store app after {} s: {ended:?}", start.elapsed().as_secs());
+}
+
+/// Two apps go into a backup, are uninstalled, and come back out of it: once as copies,
+/// and once from the internet.
+#[test]
+#[ignore]
+fn apps_come_back() {
+    bring_description();
+    assert!(is_throw_away_machine(), "this installs and uninstalls apps");
+    bring_helper();
+    ["Notepad++.Notepad++", "WinMerge.WinMerge"].iter().for_each(|id| install(id));
+    let mut work = Work::new().unwrap();
+    work.always_asks = true;
+    let never = AtomicBool::new(false);
+    let start = Instant::now();
+    let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
+    let (settings, mine) = (folder("APPDATA").join(r"Notepad++\config.xml"), folder("USERPROFILE").join(r"Documents\Notepad++\notes.txt"));
+    let write = |file: &Path, text: &str| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let read = |file: &Path| std::fs::read_to_string(file).unwrap_or_default();
+    write(&settings, "from the backup");
+    write(&mine, "mine");
+    let both = || ["Notepad++", "WinMerge"].map(|name| find(name).unwrap_or_else(|| panic!("{name} is not there")));
+    let apps = both();
+    println!("ways back: {:?}", [false, true].map(|copies| work.ways_back(&apps, copies)));
+    let make = |copies: bool| {
+        let file = std::env::temp_dir().join(format!("copies {copies}.{}", backup::END));
+        let made = work.back_up(&apps, Choices { copies, ..Choices::default() }, &file, &never, &|_| {}).expect("a backup");
+        println!("{} ms: copies {copies}: {made:?}", start.elapsed().as_millis());
+        let opened = backup::open(&file).expect("it can be read");
+        opened.apps.iter().for_each(|a| println!("  {a:?}"));
+        assert!(opened.is_same_windows && opened.here == [true, true] && opened.apps.iter().all(|a| a.has_program == copies));
+        assert!(opened.apps[0].has_data);
+        file
+    };
+    let (whole, light) = (make(true), make(false));
+    let restore = |file: &Path, wishes: &[Wish]| {
+        let ended = std::sync::Mutex::new(Vec::new());
+        work.restore(file, wishes, &never, &|i, step| {
+            if let Restoring::Ended(how) = step {
+                println!("{} ms: {i} ended: {how:?}", start.elapsed().as_millis());
+                ended.lock().unwrap().push(how);
+            }
+        })
+        .expect("it can be opened");
+        ended.into_inner().unwrap()
+    };
+    let all = |app| Wish { app, program: true, data: true, own: true };
+
+    // The app is there, so only its settings change. That can be undone.
+    write(&settings, "newer");
+    assert!(matches!(restore(&whole, &[all(0)])[..], [Restored::Done { .. }]));
+    assert_eq!(read(&settings), "from the backup");
+    let past = work.shelf.history().remove(0);
+    assert!(past.is_restore && past.fate == Fate::Kept, "{past:?}");
+    println!("undo: {:?}", work.undo(past.number));
+    assert_eq!(read(&settings), "newer");
+
+    for file in [&whole, &light] {
+        for app in both() {
+            let words = if app.app.name.starts_with("WinMerge") { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else { "/S" };
+            println!("uninstalled: {}", matches!(uninstall(&work, &quiet(app, words)), Ended::Left(_) | Ended::NothingLeft));
+        }
+        assert!(find("Notepad++").is_none() && find("WinMerge").is_none());
+        std::fs::remove_dir_all(settings.parent().unwrap()).unwrap();
+        for app in &apps {
+            _ = std::fs::remove_dir_all(app.installed.app.folders[0].as_str());
+        }
+        assert!(restore(file, &[all(0), all(1)]).iter().all(|e| matches!(e, Restored::Done { .. })));
+        let back = both();
+        for (app, before) in back.iter().zip(&apps) {
+            println!("  {} {} in {:?}, before {} in {:?}", app.app.name, app.app.version, app.installed.app.folders, before.app.version, before.installed.app.folders);
+            assert_eq!(app.installed.app.folders, before.installed.app.folders);
+        }
+        assert_eq!((read(&settings).as_str(), read(&mine).as_str()), ("from the backup", "mine"));
+        let program = Path::new(back[0].installed.app.folders[0].as_str()).join("notepad++.exe");
+        assert!(program.exists());
+        let link = folder("ProgramData").join(r"Microsoft\Windows\Start Menu\Programs\Notepad++.lnk");
+        println!("  link: {}", link.exists());
+        assert!(!remove::files::is_protected(&back[0].installed.app.folders[0]).unwrap_or(true) || file == &light, "its rights come from Program Files");
+        // Nobody but an administrator may change a program for all users.
+        let rights = std::process::Command::new("icacls").arg(&program).output().unwrap();
+        println!("{}", String::from_utf8_lossy(&rights.stdout));
+    }
 }
 
 /// Several apps in one go: their uninstallers run one after the other, and then all of

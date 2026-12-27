@@ -45,9 +45,10 @@ pub struct Shell {
     pub is_undoing: bool,
     pub is_resetting: bool,
     pub news: News,
-    /// A list of apps from another PC.
-    pub plan: Option<crate::from_list::Plan>,
+    pub backups: crate::backup_page::Backups,
     pub over: Option<Over>,
+    /// The small window with an app that does not exist.
+    pub preview: Option<gpui::WindowHandle<gpui_winui::Root>>,
     pub scroll: gpui_winui::ScrollViewHandle,
     /// The search takes the cursor the next time it is drawn.
     pub wants_search: Rc<Cell<bool>>,
@@ -74,8 +75,9 @@ impl Shell {
             is_undoing: false,
             is_resetting: false,
             news: News::default(),
-            plan: None,
+            backups: Default::default(),
             over: None,
+            preview: None,
             scroll: gpui_winui::ScrollViewHandle::new(),
             wants_search: Rc::default(),
         }
@@ -95,6 +97,7 @@ impl Shell {
     }
 
     pub fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.leave_search();
         if route != self.route {
             self.back.push(self.route);
             self.route = route;
@@ -105,8 +108,16 @@ impl Shell {
         cx.notify();
     }
 
+    /// What was searched while choosing for a backup is over with that page.
+    fn leave_search(&mut self) {
+        if self.route == Route::BackUp {
+            self.apps.needle = SharedString::default();
+        }
+    }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         self.over = None;
+        self.leave_search();
         if self.route == Route::Apps && self.apps.open.is_some() {
             self.apps.open = None;
         } else if self.route == Route::Flow {
@@ -186,7 +197,8 @@ impl Shell {
                 this.update(cx, |this, cx| {
                     if this.apps.needle != text {
                         this.apps.needle = text;
-                        if this.route != Route::Apps {
+                        // There one searches in the apps too.
+                        if !matches!(this.route, Route::Apps | Route::BackUp) {
                             this.go(Route::Apps, cx);
                         }
                         cx.notify();
@@ -250,6 +262,8 @@ impl Shell {
         let key = match route {
             Route::Leftovers => "leftovers",
             Route::History => "history",
+            Route::Backup | Route::BackUp | Route::Restore => "backup",
+            Route::About => "about",
             Route::Settings => SETTINGS_ITEM_KEY,
             _ => "apps",
         };
@@ -258,13 +272,16 @@ impl Shell {
             .pane_toggle_button_visible(false)
             .back_button_visible(gpui_winui::NavigationViewBackButtonVisible::Collapsed)
             .settings_visible(true)
-            .menu_items([item("apps", "Apps", glyphs::CHECK_LIST), leftovers, item("history", "History", glyphs::HISTORY)])
+            .menu_items([item("apps", "Apps", glyphs::CHECK_LIST), leftovers, item("history", "History", glyphs::HISTORY), item("backup", "Backup and restore", glyphs::SAVE)])
+            .footer_menu_items([item("about", "About", glyphs::INFO)])
             .selected(Some(key))
             .on_item_invoked(move |event, window, cx| {
                 let route = match event.key.as_ref() {
                     "apps" => Route::Apps,
                     "leftovers" => Route::Leftovers,
                     "history" => Route::History,
+                    "backup" => Route::Backup,
+                    "about" => Route::About,
                     _ => Route::Settings,
                 };
                 let is_wide = Self::width(window) == Width::Wide;
@@ -330,7 +347,10 @@ impl Render for Shell {
             Route::Leftovers => self.leftovers_page(window, cx),
             Route::History => self.history_page(window, cx),
             Route::Settings => self.settings_page(window, cx),
-            Route::FromList => self.list_page(window, cx),
+            Route::About => self.about_page(window, cx),
+            Route::Backup => self.backup_page(window, cx),
+            Route::BackUp => self.back_up_page(window, cx),
+            Route::Restore => self.restore_page(window, cx),
             Route::Welcome => self.welcome_page(cx),
             Route::Flow => self.flow_page(window, cx),
         };

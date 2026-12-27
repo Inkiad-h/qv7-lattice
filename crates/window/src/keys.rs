@@ -55,7 +55,7 @@ impl Shell {
                 }
                 _ => {}
             },
-            (_, false, false, _) if matches!(self.route, Route::Apps | Route::Leftovers | Route::History | Route::Settings) => {
+            (_, false, false, _) if matches!(self.route, Route::Apps | Route::Leftovers | Route::History | Route::Backup | Route::Settings | Route::About) => {
                 let written = event.keystroke.key_char.as_deref().filter(|c| c.chars().all(char::is_alphanumeric) && !c.is_empty());
                 if let Some(written) = written {
                     let needle = written.to_string().into();

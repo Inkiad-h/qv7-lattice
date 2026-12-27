@@ -124,12 +124,16 @@ impl Work {
     }
 
     /// Then no helper is needed.
-    fn is_admin(&self) -> bool {
+    pub(crate) fn is_admin(&self) -> bool {
         !self.always_asks && remove::use_admin_rights()
     }
 
+    pub(crate) fn home(&self) -> &Home {
+        &self.home
+    }
+
     /// The helper does one thing at a time.
-    fn admin(&self) -> MutexGuard<'_, Admin> {
+    pub(crate) fn admin(&self) -> MutexGuard<'_, Admin> {
         lock(&self.admin)
     }
 
@@ -457,6 +461,7 @@ impl Work {
                 again,
                 needs_admin,
                 is_reset,
+                is_restore: false,
             };
             if let Err(problem) = self.shelf.change_history(|all| all.push(past)) {
                 self.store.log(&format!("the history could not be written: {problem}"));
@@ -486,6 +491,7 @@ impl Work {
             out.push((i, removed));
         }
         // The user has given permission just now, or nothing needed it.
+        self.skip_trash(out.iter_mut().map(|(_, r)| r));
         self.tidy();
         out
     }
@@ -572,6 +578,23 @@ impl Work {
             self.set_fate(&[number], Fate::BroughtBack(Day::today()));
         }
         Ok(problems)
+    }
+
+    /// Deletes what was just removed, if the user wants no leftover trash. Then there is
+    /// no number to undo it with. What cannot be deleted keeps its number.
+    pub(crate) fn skip_trash<'a>(&self, removed: impl Iterator<Item = &'a mut Removed>) {
+        if !self.shelf.settings().deletes {
+            return;
+        }
+        let removed: Vec<&mut Removed> = removed.filter(|r| r.number.is_some()).collect();
+        let numbers: Vec<u64> = removed.iter().filter_map(|r| r.number).collect();
+        if numbers.is_empty() {
+            return;
+        }
+        let still_there = self.delete(&numbers);
+        for one in removed {
+            one.number = one.number.filter(|n| still_there.contains(n));
+        }
     }
 
     /// Deletes these removals for good. Gives those that are still there.

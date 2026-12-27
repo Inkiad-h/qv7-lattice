@@ -2,6 +2,10 @@ name: Whole way
 # Installs, uninstalls and removes real apps the way the window does it.
 on:
   workflow_dispatch:
+    inputs:
+      ways:
+        description: Which ones, as a list
+        default: '["how_fast", "older_apps", "the_whole_way", "newer_and_like_new", "several_apps", "apps_come_back"]'
 permissions:
   contents: read
 jobs:
@@ -12,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         # They do not depend on each other, so each has a machine of its own.
-        way: [how_fast, older_apps, the_whole_way, newer_and_like_new, several_apps]
+        way: ${{ fromJSON(inputs.ways) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v5

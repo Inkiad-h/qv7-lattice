@@ -318,8 +318,12 @@ pub const COMPONENT_LISTS: [&str; 6] = [
 /// Lists in which each app has its own entry for the right-click menu and the like.
 const HANDLER_LISTS: [&str; 4] = ["ContextMenuHandlers", "PropertySheetHandlers", "DragDropHandlers", "CopyHookHandlers"];
 
-/// Collects what stands for a file, by the last part of its name.
-fn targets_of<'a>(found: impl Iterator<Item = &'a Registration>) -> Targets {
+/// Collects what stands for a file, by the last part of its name. The user can give a
+/// name another meaning than everybody has. An entry for everybody, such as one of
+/// Windows itself, then still means the common one, so `first` goes first.
+fn targets_of<'a>(found: impl Iterator<Item = &'a Registration>, first: Hive) -> Targets {
+    let mut found: Vec<&Registration> = found.collect();
+    found.sort_by_key(|r| (r.item.reg().is_none_or(|k| k.hive() != first), &r.item));
     let mut out = Targets::new();
     for r in found {
         if let Item::Key(key) = &r.item {
@@ -649,10 +653,10 @@ pub fn read(folders: &Folders) -> (Found, Vec<(String, WinPath)>) {
     let mut out = run(jobs);
 
     // What only names a component, which leads to a file.
-    let servers = &targets_of(out.iter().filter(|r| r.what == COMPONENT));
-    let libraries = &targets_of(out.iter().filter(|r| r.what == LIBRARY));
+    let servers = &HIVES.map(|hive| targets_of(out.iter().filter(|r| r.what == COMPONENT), hive));
+    let libraries = &HIVES.map(|hive| targets_of(out.iter().filter(|r| r.what == LIBRARY), hive));
     let mut jobs: Vec<Job> = vec![];
-    for hive in HIVES {
+    for ((hive, servers), libraries) in HIVES.into_iter().zip(servers).zip(libraries) {
         for below in ["", r"\SystemFileAssociations"] {
             jobs.push(Box::new(move || r.shell_entries(hive, below, servers)));
         }
@@ -667,11 +671,12 @@ pub fn read(folders: &Folders) -> (Found, Vec<(String, WinPath)>) {
     out.extend(more);
 
     // What only names a file type, which leads to a program.
-    let types = &targets_of(out.iter().filter(|r| r.what == FILE_TYPE));
+    let types = &HIVES.map(|hive| targets_of(out.iter().filter(|r| r.what == FILE_TYPE), hive));
     let mut jobs: Vec<Job> = vec![Box::new(|| {
-        r.extensions(Hive::User, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FileExts", types)
+        // The user's own.
+        r.extensions(Hive::User, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FileExts", &types[1])
     })];
-    for hive in HIVES {
+    for (hive, types) in HIVES.into_iter().zip(types) {
         jobs.push(Box::new(move || r.extensions(hive, r"SOFTWARE\Classes", types)));
         for view in VIEWS {
             jobs.push(Box::new(move || r.default_apps(hive, view, types)));
@@ -714,6 +719,24 @@ pub fn into_folder<'a>(all: &'a [Registration], folder: &WinPath) -> impl Iterat
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_with_two_meanings() {
+        let kind = |hive, target: &str| Registration {
+            item: Item::Key(RegPath::new(hive, r"SOFTWARE\Classes\Folder").unwrap()),
+            target: WinPath::parse(target).unwrap(),
+            kind: Kind::Registration,
+            what: FILE_TYPE,
+        };
+        let (windows, own) = (kind(Hive::Machine, r"C:\Windows\explorer.exe"), kind(Hive::User, r"C:\Foo\foo.exe"));
+        for both in [[&windows, &own], [&own, &windows]] {
+            assert_eq!(targets_of(both.into_iter(), Hive::Machine)["folder"], windows.target);
+            assert_eq!(targets_of(both.into_iter(), Hive::User)["folder"], own.target);
+        }
+        assert_eq!(targets_of([&own].into_iter(), Hive::Machine)["folder"], own.target);
+    }
+
     #[test]
     fn identities() {
         assert!(super::is_own_id("Telegram.TelegramDesktop"));

@@ -33,6 +33,8 @@ pub struct Settings {
     pub asks_in_window: bool,
     pub looks_for_updates: bool,
     pub keeps_settings: bool,
+    /// Removed items do not go to the leftover trash: they are gone at once.
+    pub deletes: bool,
     /// How long removed items are kept.
     pub days: u32,
     /// Nothing means no limit.
@@ -44,7 +46,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { notices: true, asks_in_window: true, looks_for_updates: false, keeps_settings: false, days: 30, gigabytes: Some(5), theme: Theme::Windows, is_begun: false }
+        Settings { notices: true, asks_in_window: true, looks_for_updates: false, keeps_settings: false, deletes: false, days: 30, gigabytes: Some(5), theme: Theme::Windows, is_begun: false }
     }
 }
 
@@ -73,6 +75,9 @@ pub struct Past {
     /// The app is still there, and only its settings were moved away.
     #[serde(default)]
     pub is_reset: bool,
+    /// The settings that were there before a backup was restored.
+    #[serde(default)]
+    pub is_restore: bool,
 }
 
 impl Past {
@@ -258,7 +263,7 @@ mod tests {
     use super::*;
 
     fn past(number: u64, bytes: u64) -> Past {
-        Past { number, app: "Foo".into(), app_id: "foo".into(), items: 1, bytes, stayed: 0, fate: Fate::Kept, again: None, needs_admin: false, is_reset: false }
+        Past { number, app: "Foo".into(), app_id: "foo".into(), items: 1, bytes, stayed: 0, fate: Fate::Kept, again: None, needs_admin: false, is_reset: false, is_restore: false }
     }
 
     #[test]

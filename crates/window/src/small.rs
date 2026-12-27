@@ -6,7 +6,7 @@ use crate::state::{Settings, Theme};
 use crate::{badge, place};
 use engine::review::Tick;
 use engine::work::{Removed, until};
-use engine::{Again, Choice, Day, Left, Section, Sort, Work, picture, run, words};
+use engine::{Again, Choice, Day, Group, Left, Line, Section, Sort, Work, picture, run, words};
 use gpui::{AnyElement, App, Bounds, Context, Div, IntoElement, Pixels, Render, SharedString, Task, Window, canvas, div, prelude::*, px};
 use gpui_winui::icons::glyphs;
 use gpui_winui::theme::keys;
@@ -22,6 +22,8 @@ const EDGE: f32 = 12.;
 const SECOND: Duration = Duration::from_secs(1);
 /// How often to look whether another app has joined.
 const LOOK: Duration = Duration::from_secs(4);
+/// While something is removed or brought back. Quitting waits for that.
+static IS_AT_WORK: AtomicBool = AtomicBool::new(false);
 /// How long the last page stays.
 const GOODBYE: u32 = 10;
 
@@ -29,7 +31,7 @@ const GOODBYE: u32 = 10;
 pub enum Page {
     Ask,
     Removing { done: usize, of: usize },
-    Done { items: usize, bytes: u64, until: Day },
+    Done { items: usize, bytes: u64, until: Option<Day> },
     SomeStayed { gone: usize, of: usize, bytes: u64, why: SharedString },
     /// Brought back, or put off until the next restart.
     Said { mood: look::Mood, head: SharedString, text: SharedString },
@@ -45,6 +47,8 @@ pub struct Small {
     pub keeps_settings: bool,
     pub settings: Settings,
     pub page: Option<Page>,
+    /// It only shows how OCD asks, with an app that does not exist.
+    pub is_preview: bool,
     /// What could not go, by section.
     rest: Vec<(usize, Vec<Item>)>,
     undo: Vec<u64>,
@@ -55,16 +59,54 @@ pub struct Small {
     clock: Option<Task<()>>,
 }
 
+/// Ends this program when the user quits OCD. What it asked about waits on the
+/// Leftovers page.
+#[cfg_attr(feature = "show", expect(dead_code))]
+pub fn listen_for_quit() {
+    let Some(stop) = win::wait::Event::new(Some(&engine::watching::small_stop())) else { return };
+    std::thread::spawn(move || {
+        while !stop.wait(Duration::from_secs(3600)) {}
+        while IS_AT_WORK.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::process::exit(0);
+    });
+}
+
 impl Works for Small {
     fn engine(&self) -> Option<Arc<Work>> {
         self.work.clone()
     }
 
     fn broke(&mut self, cx: &mut Context<Self>) {
+        IS_AT_WORK.store(false, Ordering::SeqCst);
         let text = "OCD made a mistake and had to stop this. The leftovers wait in the OCD window.";
         self.page = Some(Page::Said { mood: look::Mood::Bad, head: "Something went wrong here".into(), text: text.into() });
         cx.notify();
     }
+}
+
+/// An app that does not exist.
+fn example() -> Section {
+    let line = |sort: Sort, n: usize, bytes: u64| Line {
+        item: Item::Folder(rules::WinPath::parse(&format!(r"C:\Example\{}\{n}", sort.name())).expect("a plain path")),
+        sort,
+        name: format!("{} {n}", sort.name()),
+        why: String::new(),
+        signs: vec![],
+        bytes,
+        ticked: true,
+        may_go: true,
+        can_come_back: true,
+    };
+    let group = |sort, n: usize, bytes: u64| Group { sort, lines: (0..n).map(|i| line(sort, i, bytes / n as u64)).collect() };
+    let safe = vec![group(Sort::Program, 14, 180 << 20), group(Sort::Settings, 5, 42 << 20), group(Sort::Shortcuts, 3, 0)];
+    Section { id: "example".into(), app: "Example app".into(), safe, ..Default::default() }
+}
+
+/// Shows a notification like the real one, about an app that does not exist.
+pub fn preview_notification() {
+    std::thread::spawn(|| _ = engine::notify::ask("Example app left something behind", "This is only a preview. A real one tells how much was left, and removes nothing until you say so."));
 }
 
 fn items(n: usize) -> String {
@@ -88,6 +130,13 @@ impl Small {
         self.work = Some(work);
         self.take(lefts, cx);
         self.remove(wanted, cx);
+    }
+
+    /// How the window looks when an app has left something behind.
+    pub fn preview(settings: Settings) -> Small {
+        let sections = vec![example()];
+        let choice = Choice::suggested(&sections, settings.keeps_settings);
+        Small { sections, choice, keeps_settings: settings.keeps_settings, settings, page: Some(Page::Ask), is_preview: true, ..Small::default() }
     }
 
     fn take(&mut self, lefts: Vec<Left>, cx: &mut Context<Self>) {
@@ -131,12 +180,18 @@ impl Small {
     }
 
     fn remove_ticked(&mut self, cx: &mut Context<Self>) {
+        if self.is_preview {
+            let text = "This app does not exist, so nothing was removed. With a real one, its leftovers would go now.";
+            self.page = Some(Page::Said { mood: look::Mood::Good, head: "That was the preview".into(), text: text.into() });
+            return cx.notify();
+        }
         let wanted = self.sections.iter().enumerate().map(|(i, s)| (i, self.choice.of(s))).filter(|(_, items)| !items.is_empty()).collect();
         self.remove(wanted, cx);
     }
 
     fn remove(&mut self, wanted: Vec<(usize, Vec<Item>)>, cx: &mut Context<Self>) {
         let of = wanted.iter().map(|(_, items)| items.len()).sum();
+        IS_AT_WORK.store(self.work.is_some(), Ordering::SeqCst);
         self.page = Some(Page::Removing { done: 0, of });
         self.clock = None;
         self.stop = Arc::default();
@@ -157,12 +212,13 @@ impl Small {
     }
 
     fn removed(&mut self, of: usize, out: Vec<(usize, Removed)>, cx: &mut Context<Self>) {
+        IS_AT_WORK.store(false, Ordering::SeqCst);
         let (gone, bytes) = out.iter().fold((0, 0), |(n, b), (_, r)| (n + r.gone, b + r.bytes));
         let why = out.iter().flat_map(|(_, r)| &r.stayed).map(|(_, problem)| problem.sentence()).next();
         self.undo.extend(out.iter().filter_map(|(_, r)| r.number));
         self.rest = out.into_iter().filter(|(_, r)| !r.rest.is_empty()).map(|(i, r)| (i, r.rest)).collect();
         if self.rest.is_empty() {
-            self.page = Some(Page::Done { items: gone, bytes, until: until(self.settings.days) });
+            self.page = Some(Page::Done { items: gone, bytes, until: (!self.undo.is_empty()).then(|| until(self.settings.days)) });
             self.say_goodbye(cx);
         } else {
             let why = why.unwrap_or_else(|| "You stopped it.".into());
@@ -194,6 +250,7 @@ impl Small {
     fn undo(&mut self, cx: &mut Context<Self>) {
         self.clock = None;
         let numbers = std::mem::take(&mut self.undo);
+        IS_AT_WORK.store(self.work.is_some(), Ordering::SeqCst);
         self.work(
             cx,
             move |work| numbers.into_iter().rev().map(|n| work.undo(n)).find_map(|r| match r {
@@ -201,6 +258,7 @@ impl Small {
                 Err(problem) => Some(problem.sentence()),
             }),
             |this, problem, cx| {
+                IS_AT_WORK.store(false, Ordering::SeqCst);
                 this.page = Some(match problem {
                     None => Page::Said { mood: look::Mood::Good, head: "The leftovers are back".into(), text: "Everything is where it was before.".into() },
                     Some(why) => Page::Said { mood: look::Mood::Careful, head: "Not everything came back".into(), text: format!("{why} The history in OCD has more.").into() },
@@ -213,10 +271,12 @@ impl Small {
 
     fn at_restart(&mut self, cx: &mut Context<Self>) {
         let (lefts, rest) = (self.lefts.clone(), self.rest.clone());
+        IS_AT_WORK.store(self.work.is_some(), Ordering::SeqCst);
         self.work(
             cx,
             move |work| work.remove_later(&lefts, &rest),
             |this, result, cx| {
+                IS_AT_WORK.store(false, Ordering::SeqCst);
                 this.page = Some(match result {
                     Ok(()) => Page::Said { mood: look::Mood::Good, head: "They go after the next restart".into(), text: "OCD removes them when you sign in again.".into() },
                     Err(problem) => Page::Said { mood: look::Mood::Careful, head: "This could not be noted".into(), text: problem.sentence().into() },
@@ -229,6 +289,11 @@ impl Small {
 
     /// Opens the large window at the review of these apps.
     fn show_all(&mut self, cx: &mut Context<Self>) {
+        if self.is_preview {
+            let text = "With a real app, OCD would open now and show you every leftover.";
+            self.page = Some(Page::Said { mood: look::Mood::Good, head: "That was the preview".into(), text: text.into() });
+            return cx.notify();
+        }
         let mut files: Vec<_> = self.lefts.iter().map(|l| l.file().to_path_buf()).collect();
         files.dedup();
         let started = std::env::current_exe().and_then(|p| std::process::Command::new(p).arg("--show").args(files).spawn());
@@ -240,6 +305,12 @@ impl Small {
     fn act(cx: &mut Context<Self>, id: &'static str, text: impl Into<SharedString>, act: fn(&mut Small, &mut Context<Small>)) -> Button {
         let this = cx.entity();
         Button::new(id).content(text.into()).on_click(move |_, _, cx| this.update(cx, act))
+    }
+
+    /// Closes this window. A preview belongs to the large one, which stays.
+    fn leave(&self, id: &'static str, text: &'static str) -> Button {
+        let is_preview = self.is_preview;
+        Button::new(id).content(text).on_click(move |_, window, cx| if is_preview { window.remove_window() } else { cx.quit() })
     }
 
     /// One or two buttons that share the width of the strip below. Large text
@@ -281,14 +352,14 @@ impl Small {
         let lines = || self.sections.iter().flat_map(Section::offered);
         let (count, bytes) = self.choice.total(lines());
         let all = lines().count();
-        let days = self.settings.days;
+        let undo = if self.settings.deletes { "They are permanently deleted, you cannot undo this.".to_string() } else { format!("You can undo this for {} days.", self.settings.days) };
         let could_go = Choice::suggested(&self.sections, self.keeps_settings).total(lines()).0;
         let about = match count {
             0 if could_go > 0 => "Nothing is ticked.".into(),
             0 if lines().any(|l| l.ticked) => "Only its settings and sign-ins are left, and they stay.".into(),
             0 => format!("{}. OCD is not sure about them, so please look first.", items(all)),
-            _ if bytes == 0 => format!("{}. You can undo this for {days} days.", items(count)),
-            _ => format!("{}, {}. You can undo this for {days} days.", items(count), words::size(bytes)),
+            _ if bytes == 0 => format!("{}. {undo}", items(count)),
+            _ => format!("{}, {}. {undo}", items(count), words::size(bytes)),
         };
         let mut out = div().flex().flex_col().gap(px(16.)).child(Self::head(self.logo(cx), format!("{} left something behind", self.name()), about, cx));
         if let [one] = self.sections.as_slice() {
@@ -310,7 +381,7 @@ impl Small {
             if needs_admin { go.content(look::icon_and_text(glyphs::SHIELD, text.clone())).accessibility_label(text) } else { go }
         };
         // Closing it means the same. They wait on their page.
-        let later = Self::act(cx, "later", "Not now", |_, cx| cx.quit());
+        let later = self.leave("later", "Not now");
         (out.child(div().flex().ml(px(-12.)).child(link)), vec![go.accent(), later])
     }
 
@@ -356,7 +427,7 @@ impl Small {
 
     /// What is on the page, and the buttons below it.
     fn page(&self, cx: &mut Context<Self>) -> (Div, Vec<Button>) {
-        let close = |cx: &mut Context<Self>, name: &'static str| Self::act(cx, "close", name, |_, cx| cx.quit());
+        let close = |name: &'static str| self.leave("close", name);
         match self.page.clone().unwrap_or(Page::Ask) {
             Page::Ask => self.asking(cx),
             Page::Removing { done, of } => {
@@ -372,8 +443,14 @@ impl Small {
             Page::Done { items, bytes, until } => {
                 let size = if bytes == 0 { String::new() } else { format!(", {}", words::size(bytes)) };
                 let (are, apps) = if self.sections.len() == 1 { ("is", "the app itself") } else { ("are", "the apps themselves") };
-                let text = format!("{} removed{size}. Until {}, Undo brings them back, but not {apps}.", words::count(items, "leftover"), until.long());
-                let buttons = vec![close(cx, "Done").accent(), Self::act(cx, "undo", "Undo", Self::undo)];
+                let count = words::count(items, "leftover");
+                let (text, buttons) = match until {
+                    Some(until) => (
+                        format!("{count} removed{size}. Until {}, Undo brings them back, but not {apps}.", until.long()),
+                        vec![close("Done").accent(), Self::act(cx, "undo", "Undo", Self::undo)],
+                    ),
+                    None => (format!("{count} permanently deleted{size}."), vec![close("Done").accent()]),
+                };
                 (Self::head(Self::sign(look::Mood::Good, cx), format!("{} {are} gone", self.name()), text, cx), buttons)
             }
             Page::SomeStayed { gone, of, bytes: _, why } => {
@@ -381,11 +458,11 @@ impl Small {
                 let text = format!("{why} {} can go at the next restart.", if left == 1 { "It" } else { "They" });
                 let this = cx.entity();
                 let link = HyperlinkButton::new("see").content(format!("See the {}", items(left))).on_click(move |_, _, cx| this.update(cx, |this, cx| this.show_all(cx)));
-                let buttons = vec![Self::act(cx, "restart", "Remove at next restart", Self::at_restart).accent(), close(cx, "Close")];
+                let buttons = vec![Self::act(cx, "restart", "Remove at next restart", Self::at_restart).accent(), close("Close")];
                 let head = Self::head(Self::sign(look::Mood::Careful, cx), format!("{gone} of {} removed", words::count(of, "leftover")), text, cx);
                 (div().flex().flex_col().gap(px(16.)).child(head).child(div().flex().ml(px(-12.)).child(link)), buttons)
             }
-            Page::Said { mood, head, text } => (Self::head(Self::sign(mood, cx), head, text, cx), vec![close(cx, "Close").accent()]),
+            Page::Said { mood, head, text } => (Self::head(Self::sign(mood, cx), head, text, cx), vec![close("Close").accent()]),
         }
     }
 

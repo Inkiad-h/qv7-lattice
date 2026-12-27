@@ -190,6 +190,26 @@ fn set_rights(path: &WinPath, rights: &str, access: u32, more: u32) -> Result<()
     if worked { Ok(()) } else { Err(Problem::last()) }
 }
 
+/// Gives a folder and everything in it the rights of the folder around it, as if it
+/// had been made there.
+pub fn inherit_rights(path: &WinPath) -> Result<(), Problem> {
+    if !Open::new(path, FILE_READ_ATTRIBUTES)?.is_at(path) {
+        return Err(Problem::LeadsElsewhere);
+    }
+    let what = DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION;
+    let mut empty = [0u32; 8];
+    let list: *mut ACL = empty.as_mut_ptr().cast();
+    // SAFETY: the list has room for itself, and an empty one means "only what comes from
+    // above". The path ends with zero.
+    let code = unsafe {
+        if InitializeAcl(list, size_of_val(&empty) as u32, ACL_REVISION) == 0 {
+            return Err(Problem::last());
+        }
+        TreeResetNamedSecurityInfoW(wide(path.as_str()).as_ptr(), SE_FILE_OBJECT, what, null_mut(), null_mut(), list, null(), 0, None, ProgressInvokeNever, null())
+    };
+    if code == 0 { Ok(()) } else { Err(Problem::from_code(code)) }
+}
+
 /// Deletes for good. Only for things that were moved aside before.
 pub fn delete(path: &WinPath) -> Result<(), Problem> {
     if !Open::new(path, FILE_READ_ATTRIBUTES)?.is_at(path) {

@@ -1,5 +1,17 @@
 //! OCD's own sign, until there is a real logo: four squares, one of them empty.
-use gpui::{Div, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
+use gpui::{App, Div, Hsla, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
+use gpui_winui::active_theme;
+use gpui_winui::theme::ThemeVariant;
+
+/// A light touch of the sign's colour. A contrast theme has no such thing.
+pub fn tint(cx: &App) -> Option<Hsla> {
+    let strength = match active_theme(cx).variant() {
+        ThemeVariant::HighContrast => return None,
+        ThemeVariant::Dark => 0.16,
+        ThemeVariant::Light => 0.12,
+    };
+    Some(Hsla::from(rgb(0x2EA8FF)).opacity(strength))
+}
 
 pub fn badge(size: f32) -> Div {
     let part = size * 0.24;

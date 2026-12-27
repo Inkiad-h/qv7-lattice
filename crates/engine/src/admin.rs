@@ -5,6 +5,7 @@
 //! Both talk through a pipe with a name that nobody can guess. The helper believes
 //! nothing it is told: it touches only what is for all users, looks at every item
 //! again, and applies the same rules as the core.
+use crate::backup::{self, Brought, Wish};
 use crate::details::{self, Switch};
 use crate::run::{Started, start_as_admin};
 use remove::{Home, Options, Problem, Scope};
@@ -34,6 +35,8 @@ pub enum Request {
     Undo { number: u64 },
     Forget { numbers: Vec<u64> },
     Switch { switch: Switch, on: bool },
+    /// The part of an app in a backup that is for all users.
+    Bring { number: u64, file: PathBuf, wish: Wish },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,6 +47,8 @@ pub enum Reply {
     Undone(Result<Vec<(Item, Problem)>, Problem>),
     Forgotten(Vec<u64>),
     Switched(Option<Problem>),
+    /// The error is a sentence.
+    Brought(Result<Brought, String>),
 }
 
 /// One side of the pipe.
@@ -225,6 +230,7 @@ fn refuse(request: Request) -> Reply {
         Request::Undo { .. } => Reply::Undone(Err(Problem::NeedsAdmin)),
         Request::Forget { .. } => Reply::Forgotten(vec![]),
         Request::Switch { .. } => Reply::Switched(Some(Problem::NeedsAdmin)),
+        Request::Bring { .. } => Reply::Brought(Err(Problem::NeedsAdmin.sentence())),
     }
 }
 
@@ -296,6 +302,20 @@ fn answer(request: Request, look: &mut Look, home: &Home, folders: &Folders, lin
         }
         Request::Switch { switch, on } if switch.needs_admin() => Reply::Switched(details::switch(&switch, on).err()),
         Request::Switch { .. } => Reply::Switched(Some(Problem::NotAgreed)),
+        Request::Bring { number, file, wish } => {
+            let (mut done, mut told) = (0, Instant::now());
+            let mut go_on = |n: u64| {
+                done += n;
+                // Asking for every small file would take longer than writing it.
+                if told.elapsed() < Duration::from_millis(100) {
+                    return true;
+                }
+                told = Instant::now();
+                line.send(&Reply::Step(done as usize)).and_then(|()| line.receive()).unwrap_or(false)
+            };
+            let all = backup::All::new(home, folders, Scope::Machine);
+            Reply::Brought(backup::bring(&file, &all, &wish, number, &mut go_on))
+        }
     }
 }
 

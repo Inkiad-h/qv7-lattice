@@ -1,12 +1,12 @@
 //! Made-up apps, and every page as it was drawn. Only for pictures, so that they
 //! can be compared with the drawings. The numbers are those of the drawings.
-use crate::from_list::Plan;
+use crate::backup_page::{self, Backups, Packing, Row, Unpacking};
 use crate::look::Logo;
 use crate::shell::Shell;
 use crate::small::{Page, Small};
 use crate::state::*;
+use engine::backup::{Ended, Made, Making, Missed, Opened, Planned, Recent, Restoring, Saved, Way};
 use engine::details::{Start, Switch};
-use engine::carry::{self, Carried, Planned};
 use engine::review::Sign;
 use engine::updates::{Step, Update, Updates};
 use engine::{Again, App, Choice, Day, Group, Line, Origin, Section, Sort};
@@ -27,9 +27,9 @@ fn day(y: i32, m: u32, d: u32) -> Day {
     Day::new(y, m, d).expect("a real day")
 }
 
-type Made = (&'static str, &'static str, Origin, (i32, u32, u32), f64, (i32, u32, u32), (u32, u32, Glyph));
+type MadeUp = (&'static str, &'static str, Origin, (i32, u32, u32), f64, (i32, u32, u32), (u32, u32, Glyph));
 
-const APPS: [Made; 12] = [
+const APPS: [MadeUp; 12] = [
     ("Cobalt Sync", "Cobalt Cloud", Origin::Store, (2026, 10, 3), 183.5, (2026, 12, 26), (0x2AA5C8, 0x0E6F96, glyphs::CLOUD)),
     ("Drift Racer", "Apex Games", Origin::Steam, (2025, 12, 21), 19046.4, (2026, 1, 14), (0xFF6B57, 0xC9261B, glyphs::GAME)),
     ("Ember Chat", "Ember Inc.", Origin::Website, (2026, 12, 14), 402.1, (2026, 12, 27), (0xF2559D, 0xB31E6B, glyphs::MESSAGE)),
@@ -66,7 +66,7 @@ fn drawn((from, to, glyph): (u32, u32, Glyph)) -> Logo {
 }
 
 fn fill(shell: &mut Shell) {
-    let app = |(name, maker, origin, installed, size, used, _): &Made| App {
+    let app = |(name, maker, origin, installed, size, used, _): &MadeUp| App {
         id: (*name).into(),
         name: (*name).into(),
         maker: (*maker).into(),
@@ -86,6 +86,7 @@ fn fill(shell: &mut Shell) {
     shell.apps = Apps { all: Rc::new(APPS.iter().map(app).collect()), is_read: true, ..Default::default() };
     shell.apps.logos = APPS.iter().map(|a| (a.0.to_string(), drawn(a.6))).collect();
     shell.settings.looks_for_updates = true;
+    shell.settings.deletes = false;
     let update = |id: &str, from: &str, to: &str| Update { app_id: id.into(), package: "Made.Up".into(), from: from.into(), to: to.into(), listed: "6.2.1".into() };
     let found = vec![update("Forge Code", "3.4.0", "3.5.1"), update("Nimbus Recorder", "6.2.1", "6.3.0"), update("Palette Studio", "12.1", "12.2")];
     // On the day of the drawings, at 09:12.
@@ -112,36 +113,70 @@ fn fill(shell: &mut Shell) {
         again: has_source.then(|| engine::Again::Winget("Made.Up".into())),
         needs_admin: false,
         is_reset: false,
+        is_restore: false,
     };
+    shell.backups = Backups { recent: vec![(recent("9 apps, 27 December", 0, "ANA-PC", 9, 3174.4), true), (recent("Nimbus Recorder, 12 December", 15, "ANA-PC", 1, 128.4), false)], ..Default::default() };
     shell.history = vec![
         past(0, "Nimbus Recorder", 31, 226.8, 0, Fate::Kept, true),
         past(9, "Reef Maps", 12, 64.0, 0, Fate::Kept, true),
         past(18, "Frame Shop", 58, 931.5, 2, Fate::Kept, false),
         past(24, "Quill Notes", 8, 5.2, 0, Fate::BroughtBack(day(2026, 12, 4)), false),
+        Past { is_restore: true, ..past(3, "Forge Code", 2, 846.9, 0, Fate::Kept, true) },
         Past { is_reset: true, ..past(26, "Kestrel VPN", 9, 12.4, 0, Fate::Kept, true) },
         past(37, "Abacus", 15, 38.1, 0, Fate::Deleted(day(2026, 12, 21)), false),
     ];
 }
 
-/// The list from another PC.
-fn plan() -> Plan {
-    let app = |name: &str, website: Option<&str>, again: Option<Again>| {
-        let made = APPS.iter().find(|a| a.0 == name).expect("a made-up app");
-        Planned { name: name.into(), maker: made.1.into(), origin: made.2, again, website: website.map(Into::into) }
-    };
-    let winget = |name, package: &str| app(name, None, Some(Again::Winget(package.into())));
-    let store = |name, family: &str| app(name, None, Some(Again::Store(family.into())));
-    let list = Carried {
-        name: "My apps, 27 December".into(),
-        all: 9,
-        here: 3,
-        easy: vec![winget("Forge Code", "ForgeTools.ForgeCode"), winget("Nimbus Recorder", "NimbusLabs.Nimbus"), store("Cobalt Sync", "x_y"), store("Lumen Player", "x_z")],
-        yourself: vec![app("Palette Studio", Some("https://palette.example"), None), app("Drift Racer", None, Some(Again::Steam(1)))],
-    };
-    Plan::new(Ok(list), 0)
+fn way(name: &str) -> Way {
+    match APPS.iter().find(|a| a.0 == name).map(|a| a.2) {
+        Some(Origin::Winget | Origin::Store) => Way::Again,
+        Some(Origin::Steam | Origin::Epic) => Way::Launcher,
+        Some(Origin::Website) if name != "Palette Studio" => Way::Copied,
+        _ => Way::Yourself,
+    }
 }
 
-fn details(id: &str) -> Details {
+fn packing() -> Packing {
+    let picked = APPS.iter().filter(|a| a.2 != Origin::Preinstalled).map(|a| a.0.to_string()).collect();
+    let ways = || APPS.iter().map(|a| (a.0.to_string(), way(a.0)));
+    let copied = ways().map(|(id, way)| (id, if way == Way::Again { Way::Copied } else { way }));
+    let apps = APPS.iter().filter(|a| a.2 != Origin::Preinstalled).map(|a| (a.0.to_string(), a.0.to_string())).collect();
+    Packing { ways: [ways().collect(), copied.collect()], apps, ..Packing::new(picked) }
+}
+
+fn recent(name: &str, days: u64, pc: &str, apps: usize, size: f64) -> Recent {
+    Recent { file: format!(r"D:\Backups\{name}.ocdbackup").into(), made: NOW - days * 86_400, pc: pc.into(), apps, bytes: mb(size) }
+}
+
+/// A backup from another PC.
+fn unpacking() -> Unpacking {
+    let app = |name: &str, website: Option<&str>, again: Option<Again>, own: f64| {
+        let made = APPS.iter().find(|a| a.0 == name).expect("a made-up app");
+        let (data, has_program) = (mb(data(name)), way(name) == Way::Copied);
+        let program = if has_program { mb(made.4) } else { 0 };
+        let app = Planned { name: name.into(), maker: made.1.into(), origin: made.2, again, website: website.map(Into::into) };
+        let mut saved = Saved::default();
+        (saved.app, saved.program, saved.data, saved.own) = (app, program, data, mb(own));
+        (saved.has_program, saved.has_data, saved.has_own) = (has_program, data > 0, own > 0.);
+        saved
+    };
+    let winget = |name, package: &str| app(name, None, Some(Again::Winget(package.into())), 0.);
+    let apps = vec![
+        app("Cobalt Sync", None, Some(Again::Store("x_y".into())), 0.),
+        app("Drift Racer", None, Some(Again::Steam(1)), 48.),
+        app("Ember Chat", None, None, 0.),
+        winget("Forge Code", "ForgeTools.ForgeCode"),
+        app("Kestrel VPN", None, None, 0.),
+        app("Nimbus Recorder", None, Some(Again::Winget("NimbusLabs.Nimbus".into())), 1433.6),
+        app("Palette Studio", Some("https://palette.example"), None, 0.),
+    ];
+    let logos = apps.iter().map(|a| APPS.iter().find(|m| m.0 == a.app.name).map(|m| drawn(m.6))).collect();
+    let here = apps.iter().map(|a| a.app.name == "Forge Code").collect();
+    let opened = Opened { file: "x".into(), name: "7 apps, 24 December".into(), made: NOW - 3 * 86_400, pc: "ANA-LAPTOP".into(), bytes: mb(3174.4), is_same_windows: false, here, apps, logos: vec![] };
+    Unpacking::new(Ok(opened), logos, 0)
+}
+
+pub fn details(id: &str) -> Details {
     Details {
         id: id.into(),
         data: Some(mb(226.8)),
@@ -250,8 +285,13 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("10-older-apps", (1120., 740.), false),
     ("11-history", (1120., 740.), false),
     ("12-free-space", (1120., 740.), false),
-    ("13-settings", (1120., 1000.), false),
+    ("13-settings", (1120., 1200.), false),
+    ("13b-no-trash", (1120., 1200.), false),
+    ("13-narrow", (500., 900.), false),
     ("14-welcome", (1120., 740.), false),
+    ("36-about", (1120., 740.), false),
+    ("36-about-dark", (1120., 740.), true),
+    ("36-narrow-about", (500., 760.), false),
     ("15-sources", (1120., 740.), false),
     ("16-unused", (1120., 740.), false),
     ("17-preinstalled", (1120., 740.), false),
@@ -268,6 +308,7 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("23-why", (1120., 1000.), false),
     ("24-removing", (1120., 740.), false),
     ("25-done", (1120., 740.), false),
+    ("25b-permanently", (1120., 740.), false),
     ("26-some-stayed", (1120., 740.), false),
     ("27-permission", (1120., 740.), false),
     ("28-nothing-left", (1120., 740.), false),
@@ -279,10 +320,21 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("33-queue", (1120., 740.), false),
     ("34-review-several", (1120., 740.), false),
     ("34b-one-gone", (1120., 740.), false),
-    ("35-from-a-list", (1120., 740.), false),
-    ("35b-installing", (1120., 740.), false),
-    ("35c-no-list", (1120., 740.), false),
-    ("35-narrow-list", (500., 700.), false),
+    ("35-backup", (1120., 740.), false),
+    ("35b-no-backups", (1120., 740.), false),
+    ("35c-choose", (1120., 1000.), false),
+    ("35c-dark", (1120., 740.), true),
+    ("35c-narrow", (500., 760.), false),
+    ("35d-backing-up", (1120., 740.), false),
+    ("35e-ready", (1120., 740.), false),
+    ("35f-in-use", (1120., 740.), false),
+    ("35-narrow", (500., 760.), false),
+    ("37-restore", (1120., 1000.), false),
+    ("37-dark", (1120., 740.), true),
+    ("37-narrow", (500., 900.), false),
+    ("37b-restoring", (1120., 1000.), false),
+    ("37c-restored", (1120., 1000.), false),
+    ("37d-no-backup", (1120., 740.), false),
     ("18-narrow-updates", (500., 700.), false),
     ("57-medium", (800., 700.), false),
     ("58-narrow", (500., 700.), false),
@@ -296,6 +348,9 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("21-text-150", (1120., 1000.), false),
     ("21-text-225", (1120., 1000.), false),
     ("35-text-225", (1120., 900.), false),
+    ("35c-text-225", (1120., 1000.), false),
+    ("37-text-225", (1120., 1000.), false),
+    ("36-text-225", (1120., 1000.), false),
 ];
 
 /// The size of the text in a picture, by the end of its name.
@@ -337,20 +392,37 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
             .into();
         }
         "18d" => (shell.apps.view, shell.news.known) = (View::Updates, Updates::of(NOW - 18 * 60, vec![])),
-        "35" => {
-            shell.plan = Some(plan());
-            (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
+        "35" => shell.route = Route::Backup,
+        "35b" => (shell.route, shell.backups.recent) = (Route::Backup, vec![]),
+        "35c" | "35d" | "35e" | "35f" => {
+            let mut packing = packing();
+            packing.stage = match &name[..3] {
+                "35c" => backup_page::Stage::Choosing,
+                "35d" => backup_page::Stage::AtWork(Making::Saving { app: 2, bytes: mb(1433.6), of: mb(4198.4) }),
+                kind => {
+                    let miss = |app, path: &str| Missed { app, path: path.into(), why: "A running program uses it.".into() };
+                    let missed = if kind == "35f" { vec![miss(2, r"C:\x\cookies.db"), miss(2, "y"), miss(2, "z"), miss(0, r"C:\x\sync.lock")] } else { vec![] };
+                    backup_page::Stage::Done(Box::new(Made { note: recent("9 apps, 27 December", 0, "ANA-PC", 9, 3174.4), missed }))
+                }
+            };
+            (shell.route, shell.back, shell.backups.packing) = (Route::BackUp, vec![Route::Backup], Some(packing));
         }
-        "35b" => {
-            let mut plan = plan();
-            plan.is_at_work = true;
-            plan.doing = vec![Doing::Done { needs_restart: false }, Doing::At(Step::Installing), Doing::Failed("The Store does not have it any more.".into()), Doing::At(Step::Waiting)];
-            shell.plan = Some(plan);
-            (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
-        }
-        "35c" => {
-            shell.plan = Some(Plan::new(Err(carry::NOT_A_LIST.into()), 0));
-            (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
+        "37" | "37b" | "37c" | "37d" => {
+            let mut unpacking = unpacking();
+            let done = |needs_restart| Row::Ended(Ended::Done { needs_restart, brought: Default::default() });
+            match &name[..3] {
+                "37b" => {
+                    unpacking.is_at_work = true;
+                    unpacking.rows = vec![done(false), Row::Ended(Ended::SettingsOnly { brought: Default::default() }), Row::At(Restoring::Copying { bytes: 45, of: 100 }), Row::Waiting, Row::Waiting, Row::Waiting, Row::Ticked(false)];
+                }
+                "37c" => {
+                    let failed = Row::Ended(Ended::Failed("Forge Code is open. Close it first, also beside the clock, and try again.".into()));
+                    unpacking.rows = vec![done(false), Row::Ended(Ended::SettingsOnly { brought: Default::default() }), done(false), failed, done(true), done(false), Row::Ticked(false)];
+                }
+                "37d" => unpacking = backup_page::unreadable(),
+                _ => {}
+            }
+            (shell.route, shell.back, shell.backups.unpacking) = (Route::Restore, vec![Route::Backup], Some(unpacking));
         }
         "04" => {
             let apps = shell.apps.all.iter().enumerate().map(|(i, a)| App { size: a.size.filter(|_| i < 3), data: None, ..a.clone() });
@@ -386,7 +458,9 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
         "11" => shell.route = Route::History,
         "12" => (shell.route, shell.over) = (Route::History, Some(Over::FreeSpace)),
         "13" => shell.route = Route::Settings,
+        "13b" => (shell.route, shell.settings.deletes) = (Route::Settings, true),
         "14" => shell.route = Route::Welcome,
+        "36" => shell.route = Route::About,
         "15" => shell.apps.sources = [Origin::Steam, Origin::Epic].into(),
         "16" => shell.apps.view = View::Unused,
         "17" => shell.apps.view = View::Preinstalled,
@@ -404,9 +478,10 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
             set(shell, flow(Stage::Review, vec![section]));
         }
         "24" => ending(shell, Stage::Removing { done: 18, of: 31 }),
-        "25" => ending(shell, Stage::Done { items: 31, bytes: mb(226.8), until }),
+        "25b" => ending(shell, Stage::Done { items: 31, bytes: mb(226.8), until: None }),
+        "25" => ending(shell, Stage::Done { items: 31, bytes: mb(226.8), until: Some(until) }),
         "26" => {
-            let mut f = flow(Stage::SomeStayed { gone: 29, of: 31, until }, vec![]);
+            let mut f = flow(Stage::SomeStayed { gone: 29, of: 31, until: Some(until) }, vec![]);
             let stayed = |name: &'static str, size| Stayed { name: name.into(), why: "A running program uses it.".into(), bytes: mb(size) };
             f.stayed = vec![stayed(r"C:\Program Files\Nimbus Recorder\shell.dll", 1.2), stayed(r"Common Files\Nimbus\codecs", 0.7)];
             set(shell, f);
@@ -451,7 +526,7 @@ pub fn show_small(name: &str, small: &mut Small) {
     small.logos = APPS.iter().map(|a| (a.0.to_string(), drawn(a.6))).collect();
     small.page = Some(match &name[..2] {
         "41" => Page::Removing { done: 18, of: 31 },
-        "42" => Page::Done { items: 31, bytes: mb(226.8), until },
+        "42" => Page::Done { items: 31, bytes: mb(226.8), until: Some(until) },
         "43" => Page::SomeStayed { gone: 29, of: 31, bytes: mb(224.9), why: "A running program uses the other 2.".into() },
         _ => Page::Ask,
     });
