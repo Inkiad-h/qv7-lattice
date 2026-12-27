@@ -33,7 +33,7 @@ impl Shell {
             ("backspace", false, false, false) => self.go_back(cx),
             ("delete", false, false, false) if self.route == Route::Apps => {
                 if self.apps.is_choosing {
-                    if !self.apps.picked.is_empty() {
+                    if !self.apps.picked.is_empty() && self.apps.view != View::Updates {
                         self.show_over(Some(Over::ConfirmSeveral), cx);
                     }
                 } else if self.apps.open.is_some() {

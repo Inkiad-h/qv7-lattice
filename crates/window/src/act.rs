@@ -23,7 +23,7 @@ enum Turned {
     Ended(usize, Turn),
 }
 
-fn sentence(what: &str) -> SharedString {
+pub fn sentence(what: &str) -> SharedString {
     let what = what.trim();
     if what.is_empty() || what.ends_with(['.', '!', '?']) { what.to_string().into() } else { format!("{what}.").into() }
 }
@@ -83,7 +83,13 @@ impl Works for Shell {
     }
 
     fn broke(&mut self, cx: &mut Context<Self>) {
-        self.is_undoing = false;
+        (self.is_undoing, self.is_resetting, self.is_reading) = (false, false, false);
+        (self.news.is_looking, self.news.is_at_work, self.news.now) = (false, false, None);
+        self.news.queue.clear();
+        self.news.doing.clear();
+        if let Some(plan) = &mut self.plan {
+            plan.is_at_work = false;
+        }
         let is_waiting = |stage: &Stage| matches!(stage, Stage::Saving | Stage::Uninstalling { .. } | Stage::Looking { .. } | Stage::Queue | Stage::Removing { .. });
         match self.flow.as_mut().filter(|f| self.route == Route::Flow && is_waiting(&f.stage)) {
             Some(flow) => flow.stage = Stage::Failed("OCD made a mistake and had to stop this.".into()),
@@ -103,6 +109,7 @@ impl Shell {
             return;
         };
         self.settings = work.shelf.settings();
+        self.news.known = work.shelf.updates();
         self.use_theme(cx);
         if !self.settings.is_begun {
             self.route = Route::Welcome;
@@ -124,6 +131,7 @@ impl Shell {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.read_kept(cx);
+                this.look_if_due(cx);
             }
         })
         .detach();
@@ -208,6 +216,7 @@ impl Shell {
                     },
                     |this, (), cx| {
                         this.apps.is_measured = true;
+                        this.look_if_due(cx);
                         cx.notify();
                     },
                 );
@@ -247,7 +256,8 @@ impl Shell {
 
     pub fn open_app(&mut self, id: &str, cx: &mut Context<Self>) {
         let can_install_again = self.find(id).is_some_and(|l| l.again.is_some());
-        self.apps.open = Some(Details { id: id.into(), can_install_again, ..Default::default() });
+        let can_reset = self.find(id).is_some_and(engine::reset::can_reset);
+        self.apps.open = Some(Details { id: id.into(), can_install_again, can_reset, ..Default::default() });
         cx.notify();
         let (all, id) = (self.listed.clone(), id.to_string());
         self.work(
@@ -338,7 +348,7 @@ impl Shell {
         }
         self.work(
             cx,
-            move |_| run::install(&again),
+            move |_| run::install(&again, &AtomicBool::new(false), &|_| {}).map(drop),
             move |this, result, cx| match result {
                 Err(why) => this.tell(false, format!("{name} could not be installed"), sentence(&why), cx),
                 Ok(()) if is_quiet => {
@@ -346,6 +356,32 @@ impl Shell {
                     this.read_apps(cx);
                 }
                 Ok(()) => {}
+            },
+        );
+    }
+
+    /// Moves its settings away, so that it starts like new.
+    pub fn reset_app(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(app) = self.find(id).cloned().filter(|_| !self.is_resetting) else { return };
+        self.is_resetting = true;
+        self.show_over(None, cx);
+        let (name, id) = (app.app.name.clone(), id.to_string());
+        self.tell(true, format!("Resetting {name}"), "This takes a few seconds.", cx);
+        self.work(
+            cx,
+            move |work| work.reset(&app, app.again.clone()),
+            move |this, result, cx| {
+                this.is_resetting = false;
+                this.read_kept(cx);
+                match result {
+                    Err(why) => this.tell(false, format!("{name} was not reset"), sentence(&why), cx),
+                    Ok(done) if done.stayed.is_empty() => this.tell(true, format!("{name} starts like new"), format!("{} moved away. Undo in the history brings it back.", words::size(done.bytes)), cx),
+                    Ok(done) => this.tell(false, format!("{name} was reset, but not completely"), format!("{} stayed, because something uses it. Undo in the history brings the rest back.", words::count(done.stayed.len(), "item")), cx),
+                }
+                // How much it keeps is another number now.
+                if this.apps.open.as_ref().is_some_and(|o| o.id == id) {
+                    this.open_app(&id, cx);
+                }
             },
         );
     }
@@ -721,7 +757,7 @@ impl Shell {
     }
 
     /// Brings these removals back, the newest first.
-    fn undo_all(&mut self, mut numbers: Vec<u64>, done: impl FnOnce(&mut Shell, bool, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) {
+    fn undo_all(&mut self, mut numbers: Vec<u64>, back: &'static str, done: impl FnOnce(&mut Shell, bool, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) {
         numbers.sort_by_key(|n| std::cmp::Reverse(*n));
         if self.is_undoing || numbers.is_empty() {
             return;
@@ -742,7 +778,7 @@ impl Shell {
                 this.read_kept(cx);
                 match (&failed, stayed.as_slice()) {
                     (Some(why), _) => this.tell(false, "It could not be undone", why.clone(), cx),
-                    (None, []) => this.tell(true, "The leftovers are back", "Everything is where it was before.", cx),
+                    (None, []) => this.tell(true, back, "Everything is where it was before.", cx),
                     (None, [first, more @ ..]) => {
                         let rest = if more.is_empty() { String::new() } else { format!(" And {} more.", more.len()) };
                         this.tell(false, "Not everything came back", format!("{first}{rest}"), cx);
@@ -754,7 +790,8 @@ impl Shell {
     }
 
     pub fn undo(&mut self, number: u64, cx: &mut Context<Self>) {
-        self.undo_all(vec![number], |_, _, _| {}, cx);
+        let is_reset = self.history.iter().any(|p| p.number == number && p.is_reset);
+        self.undo_all(vec![number], if is_reset { "Its old settings are back" } else { "The leftovers are back" }, |_, _, _| {}, cx);
     }
 
     pub fn undo_last(&mut self, cx: &mut Context<Self>) {
@@ -766,7 +803,7 @@ impl Shell {
                 this.notice = notice;
             }
         };
-        self.undo_all(numbers, done, cx);
+        self.undo_all(numbers, "The leftovers are back", done, cx);
     }
 
     pub fn undo_section(&mut self, section: usize, cx: &mut Context<Self>) {
@@ -779,7 +816,7 @@ impl Shell {
             }
             cx.notify();
         };
-        self.undo_all(numbers, done, cx);
+        self.undo_all(numbers, "The leftovers are back", done, cx);
     }
 
     pub fn forget_entry(&mut self, number: u64, cx: &mut Context<Self>) {
@@ -814,6 +851,10 @@ impl Shell {
 
     pub fn settings_changed(&mut self, before: Settings, cx: &mut Context<Self>) {
         self.use_theme(cx);
+        if self.settings.looks_for_updates && !before.looks_for_updates {
+            self.news.tried = None;
+            self.look_if_due(cx);
+        }
         cx.notify();
         let now = self.settings.clone();
         self.work(

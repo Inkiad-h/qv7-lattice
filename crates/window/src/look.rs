@@ -121,6 +121,7 @@ pub fn switch(id: impl Into<ElementId>) -> ToggleSwitch {
 pub enum Logo {
     Picture(Arc<RenderImage>),
     /// Made-up apps have no picture. From one colour to another, and a sign on it.
+    #[cfg_attr(not(feature = "show"), expect(dead_code))]
     Drawn { from: u32, to: u32, glyph: Glyph },
 }
 

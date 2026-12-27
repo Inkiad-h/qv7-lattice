@@ -66,7 +66,7 @@ impl Shell {
         }
         let this = cx.entity();
         let kept: u64 = self.history.iter().filter(|e| e.fate == Fate::Kept).map(|e| e.bytes).sum();
-        let intro = format!("Kept for {} days, {} now. Undo brings back leftovers, Install again the app.", self.settings.days, words::size(kept));
+        let intro = format!("Kept for {} days, {} now. Undo brings back leftovers and settings, Install again the app.", self.settings.days, words::size(kept));
         let free = Button::new("free").content("Free up space").disabled(kept == 0).on_click({
             let this = this.clone();
             move |_, _, cx| this.update(cx, |this, cx| this.show_over(Some(Over::FreeSpace), cx))
@@ -92,7 +92,7 @@ impl Shell {
 
     fn entry(&self, i: usize, e: &Past, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
-        let what = words::count_and_size(e.items, "leftover", e.bytes);
+        let what = if e.is_reset { format!("Settings, sign-ins and cache, {}", words::size(e.bytes)) } else { words::count_and_size(e.items, "leftover", e.bytes) };
         let stayed = match e.stayed {
             0 => String::new(),
             1 => " 1 of them stayed.".into(),
@@ -107,12 +107,13 @@ impl Shell {
             Fate::Deleted(day) => (format!("Deleted for good {}", day.near()), Some("Deleted for good")),
         };
         let about = format!("{what}.{stayed} {fate}");
-        let mut line = card(cx).id(("entry", i)).min_h(px(68.)).pl(px(16.)).pr(px(8.)).flex().items_center().gap(px(8.)).child(div().mr(px(8.)).child(logo(self.apps.logos.get(&e.app_id), 32., cx))).child(two_lines(e.app.clone(), about, cx));
+        let name = if e.is_reset { format!("{}, reset", e.app) } else { e.app.clone() };
+        let mut line = card(cx).id(("entry", i)).min_h(px(68.)).pl(px(16.)).pr(px(8.)).flex().items_center().gap(px(8.)).child(div().mr(px(8.)).child(logo(self.apps.logos.get(&e.app_id), 32., cx))).child(two_lines(name, about, cx));
         let number = e.number;
         if let Some(word) = word {
             line = line.child(caption(word, cx).flex_none());
         } else {
-            if e.again.is_some() {
+            if e.again.is_some() && !e.is_reset {
                 let (this, app) = (this.clone(), e.app_id.clone());
                 let again = Button::new("install").content("Install again").accessibility_label(format!("Install {} again", e.app));
                 line = line.child(again.on_click(move |_, _, cx| this.update(cx, |this, cx| this.install_again(&app, cx))));
@@ -162,6 +163,13 @@ impl Shell {
         let days = choice("days", &["7 days", "30 days", "90 days"], DAYS.iter().position(|d| *d == s.days).unwrap_or(1), "Keep removed items for", |s, to| s.days = DAYS[to], cx);
         let space = choice("space", &["1 GB", "5 GB", "20 GB", "No limit"], SPACE.iter().position(|g| *g == s.gigabytes).unwrap_or(1), "Use at most", |s, to| s.gigabytes = SPACE[to], cx);
         let theme = choice("theme", &["Use Windows setting", "Light", "Dark"], THEMES.iter().position(|t| *t == s.theme).unwrap_or(0), "Theme", |s, to| s.theme = THEMES[to], cx);
+        let updates = switch("updates", s.looks_for_updates, "Look for app updates", |s, on| s.looks_for_updates = on == 1, cx);
+        let (save, open) = (cx.entity(), cx.entity());
+        let list = div()
+            .flex()
+            .gap(px(8.))
+            .child(Button::new("save-list").content("Save").accessibility_label("Save the list of my apps").disabled(!self.apps.is_read).on_click(move |_, _, cx| save.update(cx, |this, cx| this.save_list(cx))))
+            .child(Button::new("open-list").content("Install from a list").on_click(move |_, _, cx| open.update(cx, |this, cx| this.choose_list(cx))));
         let source = gpui_winui::HyperlinkButton::new("source").content("View source code").navigate_uri(engine::SOURCE_CODE);
         let content = div()
             .flex()
@@ -172,6 +180,14 @@ impl Shell {
                 vec![
                     setting(glyphs::VIEW, "Notice when I uninstall an app", "Works for Windows Settings and other tools too. OCD then starts with Windows and waits quietly.", notice, cx),
                     setting(glyphs::ACTION_CENTER_NOTIFICATION, "How OCD asks", "Only when something was left behind", asks, cx),
+                ],
+                cx,
+            ))
+            .child(part(
+                "Your apps",
+                vec![
+                    setting(glyphs::SYNC, "Look for app updates", "Once a day, through winget. Needs the internet.", updates, cx),
+                    setting(glyphs::BULLETED_LIST, "List of my apps", "Save it, and install everything again on another PC", list, cx),
                 ],
                 cx,
             ))

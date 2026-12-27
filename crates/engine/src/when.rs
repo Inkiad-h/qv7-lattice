@@ -134,6 +134,11 @@ impl Day {
         self.write(self.month(), true)
     }
 
+    /// `12 November`.
+    pub fn in_year(self) -> String {
+        self.write(self.month(), false)
+    }
+
     /// `today`, `yesterday`, `on 22 December`, `on 22 December 2025`.
     pub fn near(self) -> String {
         let today = Day::today();

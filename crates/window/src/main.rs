@@ -5,9 +5,11 @@ mod act;
 mod apps_page;
 mod badge;
 mod flow_page;
+mod from_list;
 mod jobs;
 mod keys;
 mod look;
+mod newer;
 mod other_pages;
 #[cfg(feature = "show")]
 mod photo;

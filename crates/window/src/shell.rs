@@ -43,6 +43,10 @@ pub struct Shell {
     pub flows: u64,
     pub is_reading: bool,
     pub is_undoing: bool,
+    pub is_resetting: bool,
+    pub news: News,
+    /// A list of apps from another PC.
+    pub plan: Option<crate::from_list::Plan>,
     pub over: Option<Over>,
     pub scroll: gpui_winui::ScrollViewHandle,
     /// The search takes the cursor the next time it is drawn.
@@ -68,6 +72,9 @@ impl Shell {
             flows: 0,
             is_reading: false,
             is_undoing: false,
+            is_resetting: false,
+            news: News::default(),
+            plan: None,
             over: None,
             scroll: gpui_winui::ScrollViewHandle::new(),
             wants_search: Rc::default(),
@@ -147,12 +154,13 @@ impl Shell {
     pub fn shown_apps(&self) -> Vec<Installed> {
         let apps = &self.apps;
         let needle = apps.needle.trim().to_lowercase();
+        let has_update = |a: &Installed| self.settings.looks_for_updates && self.news.known.shown(&apps.all).any(|(_, b)| b.id == a.id);
         let is_shown = |a: &&Installed| {
             let in_view = match apps.view {
                 View::All => true,
                 View::Unused => a.is_big_and_unused(),
                 View::Preinstalled => a.origin == engine::Origin::Preinstalled && a.loss.is_some(),
-                View::Updates => false,
+                View::Updates => has_update(a),
             };
             in_view && (needle.is_empty() || a.fits(&needle)) && (apps.sources.is_empty() || apps.view == View::Preinstalled || apps.sources.contains(&a.origin))
         };
@@ -241,7 +249,7 @@ impl Shell {
         let key = match route {
             Route::Leftovers => "leftovers",
             Route::History => "history",
-            Route::Settings | Route::FromList => SETTINGS_ITEM_KEY,
+            Route::Settings => SETTINGS_ITEM_KEY,
             _ => "apps",
         };
         let mut view = NavigationView::new("nav")
@@ -320,7 +328,8 @@ impl Render for Shell {
             Route::Apps => self.apps_page(window, cx),
             Route::Leftovers => self.leftovers_page(window, cx),
             Route::History => self.history_page(window, cx),
-            Route::Settings | Route::FromList => self.settings_page(window, cx),
+            Route::Settings => self.settings_page(window, cx),
+            Route::FromList => self.list_page(window, cx),
             Route::Welcome => self.welcome_page(cx),
             Route::Flow => self.flow_page(window, cx),
         };

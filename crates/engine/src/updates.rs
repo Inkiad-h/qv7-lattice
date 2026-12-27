@@ -1,7 +1,7 @@
 //! Newer versions of the installed apps, as far as winget knows them. Nothing in
 //! here is asked before the user has turned it on.
 use crate::Work;
-use crate::app::Origin;
+use crate::app::{App, Origin};
 use crate::keep::Shelf;
 use crate::list::Listed;
 use crate::when;
@@ -43,9 +43,13 @@ pub struct Updates {
 
 impl Updates {
     /// Those that the user should see, for apps that are still there.
-    pub fn shown<'a>(&'a self, all: &'a [Listed]) -> impl Iterator<Item = (&'a Update, &'a Listed)> {
+    pub fn shown<'a>(&'a self, all: &'a [App]) -> impl Iterator<Item = (&'a Update, &'a App)> {
         let is_wanted = |u: &&Update| !self.never.contains(&u.package) && self.skipped.get(&u.package) != Some(&u.to);
-        self.found.iter().filter(is_wanted).filter_map(|u| Some((u, all.iter().find(|l| l.app.id == u.app_id && l.app.version == u.listed)?)))
+        self.found.iter().filter(is_wanted).filter_map(|u| Some((u, all.iter().find(|a| a.id == u.app_id && a.version == u.listed)?)))
+    }
+
+    pub fn of(looked: u64, found: Vec<Update>) -> Updates {
+        Updates { looked, found, ..Default::default() }
     }
 
     pub fn is_due(&self) -> bool {
@@ -138,7 +142,6 @@ pub fn show_news(update: &Update) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::App;
     use rules::{Hive, RegPath};
     use win::Installed;
 
@@ -159,7 +162,7 @@ mod tests {
         assert!(shelf.updates().is_due());
         let kept = shelf.change_updates(|u| (u.looked, u.found) = (when::now(), found.clone()));
         assert!(!kept.is_due() && kept == shelf.updates());
-        let names = |u: &Updates, all: &[Listed]| u.shown(all).map(|(u, _)| u.app_id.clone()).collect::<Vec<_>>();
+        let names = |u: &Updates, all: &[Listed]| u.shown(&all.iter().map(|l| l.app.clone()).collect::<Vec<_>>()).map(|(u, _)| u.app_id.clone()).collect::<Vec<_>>();
         assert_eq!(names(&shelf.skip_update(&found[0]), &all), ["Book"]);
         let later = shelf.change_updates(|u| u.found[0].to = "3".into());
         assert_eq!(names(&later, &all), ["Lamp", "Book"], "only that version was skipped");

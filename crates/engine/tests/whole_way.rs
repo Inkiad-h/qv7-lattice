@@ -18,7 +18,7 @@ fn is_throw_away_machine() -> bool {
 
 fn install(id: &str) {
     let start = Instant::now();
-    let result = run::install(&Again::Winget(id.into()));
+    let result = run::install(&Again::Winget(id.into()), &AtomicBool::new(false), &|_| {});
     println!("installed {id} in {} s: {result:?}", start.elapsed().as_secs());
 }
 
@@ -218,6 +218,7 @@ fn the_whole_way() {
     let mut last = 0;
     let removed = work.remove(&left, &wanted, None, &mut |n| {
         last = n;
+        println!("    {n} after {} ms", start.elapsed().as_millis());
         true
     });
     println!("removed in {} ms, told up to {last}: {removed:?}", start.elapsed().as_millis());
@@ -230,7 +231,7 @@ fn the_whole_way() {
     println!("undo: {:?}", work.undo(number));
     assert!(shared.exists() && own.exists(), "both must be back");
     assert!(matches!(work.shelf.history()[0].fate, Fate::BroughtBack(_)));
-    println!("install again: {:?}", run::install(&Again::Winget("Notepad++.Notepad++".into())));
+    println!("install again: {:?}", run::install(&Again::Winget("Notepad++.Notepad++".into()), &AtomicBool::new(false), &|_| {}));
     assert!(find("Notepad++").is_some());
 
     // Its uninstaller is missing.
@@ -265,4 +266,68 @@ fn the_whole_way() {
         }
         assert!(matches!(ended, Ended::Left(_) | Ended::NothingLeft));
     }
+}
+
+/// An old version becomes a new one, an app starts like new, and a list of apps comes
+/// back, all through winget.
+#[test]
+#[ignore]
+fn newer_and_like_new() {
+    assert!(is_throw_away_machine(), "this installs apps");
+    let never = AtomicBool::new(false);
+    let work = Work::new().expect("a user");
+    let old = ["install", "--exact", "--id", "Notepad++.Notepad++", "--version", "8.6.9", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"];
+    let ran = std::process::Command::new("winget.exe").args(old).status();
+    println!("the old version: {ran:?}");
+
+    let start = Instant::now();
+    let all = List::read().apps;
+    let updates = work.look_for_updates(&all, &never).expect("winget answers");
+    let apps: Vec<_> = all.iter().map(|l| l.app.clone()).collect();
+    println!("{} updates in {} ms", updates.shown(&apps).count(), start.elapsed().as_millis());
+    updates.shown(&apps).for_each(|(u, a)| println!("  {} {}: {} to {}", a.name, u.package, u.from, u.to));
+    let (update, app) = updates.shown(&apps).find(|(u, _)| u.package == "Notepad++.Notepad++").map(|(u, a)| (u.clone(), a.clone())).expect("it is old");
+    println!("what is new: {:?}", winget::Winget::open().and_then(|w| w.news(&update.package)));
+    let start = Instant::now();
+    let ended = work.update(&update, &never, &|step| println!("  {} ms: {step:?}", start.elapsed().as_millis()));
+    println!("updated: {ended:?}");
+    let now = find("Notepad++").expect("it is still there");
+    println!("from {} to {}", app.version, now.app.version);
+    assert_ne!(app.version, now.app.version);
+    assert!(work.shelf.updates().shown(&List::read().apps.into_iter().map(|l| l.app).collect::<Vec<_>>()).all(|(u, _)| u.package != update.package));
+
+    // Its settings, and a file of the user's.
+    let roaming = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    let (settings, mine) = (roaming.join("Notepad++"), PathBuf::from(std::env::var_os("USERPROFILE").unwrap()).join(r"Documents\Notepad++ notes.txt"));
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(settings.join("config.xml"), "old").unwrap();
+    std::fs::write(&mine, "mine").unwrap();
+    let start = Instant::now();
+    let done = work.reset(&now, now.again.clone()).expect("it is closed");
+    println!("reset in {} ms: {} gone, {} stayed", start.elapsed().as_millis(), done.gone, done.stayed.len());
+    assert!(!settings.join("config.xml").exists() && mine.exists() && find("Notepad++").is_some());
+    let program = now.installed.app.folders.first().map(|f| Path::new(f.as_str()).join("notepad++.exe"));
+    assert!(program.is_some_and(|p| p.exists()));
+    assert!(work.shelf.history().first().is_some_and(|p| p.is_reset));
+    // It was started again in the meantime, so there are newer settings in the way.
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("config.xml"), "new").unwrap();
+    let stayed = work.undo(done.number.unwrap()).expect("it can be undone");
+    println!("undone, {} stayed: {stayed:?}", stayed.len());
+    assert_eq!(std::fs::read_to_string(settings.join("config.xml")).unwrap(), "old");
+    assert_eq!(work.shelf.history().iter().filter(|p| p.is_reset && p.fate == Fate::Kept).count(), 1, "the newer ones are kept as well");
+
+    let file = std::env::temp_dir().join(engine::carry::usual_name());
+    let count = engine::carry::save(&file, &List::read().apps).unwrap();
+    let back = engine::carry::read(&file, &[]).unwrap();
+    println!("{count} apps in {:?}, {} easy, {} not", file.file_name(), back.easy.len(), back.yourself.len());
+    back.yourself.iter().for_each(|a| println!("  {}: {:?}", a.name, a.website));
+    let same = engine::carry::read(&file, &List::read().apps).unwrap();
+    assert!(same.here == same.all && same.easy.is_empty(), "all of them are here: {same:?}");
+
+    // A Store app without the window of the Store. A server may not have the Store at all.
+    let start = Instant::now();
+    let ended = run::install_quietly(&Again::Store("Microsoft.WindowsCalculator_8wekyb3d8bbwe".into()), &never, &|step| println!("  {} ms: {step:?}", start.elapsed().as_millis()));
+    println!("a Store app after {} s: {ended:?}", start.elapsed().as_secs());
 }

@@ -4,13 +4,12 @@ use catcher::NAME;
 use remove::Problem;
 use rules::WinPath;
 use std::collections::HashMap;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use win::{Folders, Installed, Key, Source, processes};
+use winget::{Ended, Step, Wanted, Winget};
 use windows::Management::Deployment::PackageManager;
 use windows::core::HSTRING;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError, HANDLE, WAIT_OBJECT_0};
@@ -294,27 +293,27 @@ pub fn can_go_without(app: &Installed) -> bool {
     matches!(app.source, Source::Desktop { msi_product: None, .. })
 }
 
-/// Starts installing it again, from where it came. Winget works without a window,
-/// so this waits for it. The others open their own. The error is a sentence.
-pub fn install(again: &Again) -> Result<(), String> {
+/// Installs it from where it came. Winget works without a window, so this waits for it.
+/// The others open their own. The error is a sentence.
+pub fn install(again: &Again, stop: &AtomicBool, tell: &dyn Fn(Step)) -> Result<Ended, String> {
+    let show = |address: String| show(&address).map(|()| Ended::Done).map_err(|p| p.sentence());
     match again {
-        Again::Steam(number) => show(&format!("steam://install/{number}")).map_err(|p| p.sentence()),
-        Again::Store(family) => show(&format!("ms-windows-store://pdp/?PFN={family}")).map_err(|p| p.sentence()),
-        Again::Winget(package) => {
-            // It becomes a word of a command line, so it must look like a name.
-            if package.is_empty() || package.starts_with('-') || !package.chars().all(|c| c.is_alphanumeric() || "._-+".contains(c)) {
-                return Err("Winget does not know it by a proper name.".into());
-            }
-            let words = ["install", "--exact", "--id", package, "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"];
-            let ran = Command::new("winget.exe").args(words).creation_flags(0x0800_0000).output().map_err(|_| "Winget is not on this PC.")?;
-            if ran.status.success() {
-                return Ok(());
-            }
-            let text = String::from_utf8_lossy(&ran.stdout).into_owned();
-            let last = text.lines().map(str::trim).rfind(|l| l.chars().filter(|c| c.is_alphabetic()).count() > 8);
-            Err(last.map_or_else(|| "Winget could not install it.".into(), |l| format!("Winget could not install it. {l}")))
-        }
+        Again::Steam(number) => show(format!("steam://install/{number}")),
+        Again::Store(family) => show(store_page(family)),
+        Again::Winget(package) => Winget::open()?.install(Wanted::Package(package), stop, tell),
     }
+}
+
+/// The same, but Store apps come without the window of the Store too.
+pub fn install_quietly(again: &Again, stop: &AtomicBool, tell: &dyn Fn(Step)) -> Result<Ended, String> {
+    match again {
+        Again::Store(family) => Winget::open()?.install(Wanted::Family(family), stop, tell),
+        other => install(other, stop, tell),
+    }
+}
+
+pub fn store_page(family: &str) -> String {
+    format!("ms-windows-store://pdp/?PFN={family}")
 }
 
 /// False while a game, a film or a talk fills the screen.

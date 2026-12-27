@@ -7,7 +7,7 @@ use engine::details::Start;
 use engine::{App, Choice, Day, Left, Origin, Section, Sort};
 use gpui::SharedString;
 use gpui_winui::ListViewScrollHandle;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -75,6 +75,36 @@ pub struct Details {
     pub is_well_known: bool,
     pub can_change: bool,
     pub can_install_again: bool,
+    pub can_reset: bool,
+}
+
+/// How far one app is that is installed or updated.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Doing {
+    /// Only in a list from another PC, where one chooses first.
+    Ticked(bool),
+    At(engine::updates::Step),
+    Done { needs_restart: bool },
+    Failed(SharedString),
+}
+
+/// The view "Updates".
+#[derive(Default)]
+pub struct News {
+    pub known: engine::updates::Updates,
+    pub is_looking: bool,
+    /// Why the last look did not work.
+    pub problem: Option<SharedString>,
+    /// When this window has looked last, whether it worked or not.
+    pub tried: Option<std::time::Instant>,
+    /// By the app's id.
+    pub doing: HashMap<String, Doing>,
+    pub queue: VecDeque<engine::updates::Update>,
+    /// The app that is updated now, and how to stop it.
+    pub now: Option<(String, Arc<AtomicBool>)>,
+    pub is_at_work: bool,
+    pub done: usize,
+    pub needs_restart: bool,
 }
 
 /// An app that waits on the Leftovers page.
@@ -185,7 +215,8 @@ pub enum Over {
     ConfirmUninstall,
     ConfirmReset,
     AppMenu,
-    Sources,
+    /// Of the app with this id, in the updates.
+    UpdateMenu(String),
     ConfirmSeveral,
     FreeSpace,
     /// "Why is this here?", for this app and leftover.

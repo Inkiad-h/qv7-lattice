@@ -100,9 +100,12 @@ impl Shell {
 
     fn views(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        // Updates come with the second release, so the word is not shown before.
+        let updates = match self.count_updates() {
+            0 => "Updates".to_string(),
+            n => format!("Updates ({n})"),
+        };
         SelectorBar::new("views")
-            .items(["All", "Big and unused", "Preinstalled"].map(SelectorBarItem::new))
+            .items(["All".to_string(), "Big and unused".into(), "Preinstalled".into(), updates].map(SelectorBarItem::new))
             .selected_index(VIEWS.iter().position(|v| *v == self.apps.view))
             .on_selection_changed(move |i, _, cx| this.update(cx, |this, cx| this.choose_view(VIEWS[i], cx)))
     }
@@ -118,24 +121,35 @@ impl Shell {
             let text = if picked.is_empty() { "Nothing ticked yet".into() } else { words::count_and_size(picked.len(), "app", bytes(&picked)) };
             let (go, stop) = (this.clone(), this);
             out.push(look::semibold(total(text)).mr(px(4.)).text_color(color(keys::TEXT_FILL_COLOR_PRIMARY_BRUSH, cx)).into_any_element());
-            let start = Button::new("uninstall-several").subtle().disabled(picked.is_empty()).content(icon_and_text(glyphs::DELETE, "Uninstall"));
-            out.push(start.on_click(move |_, _, cx| go.update(cx, |this, cx| this.show_over(Some(Over::ConfirmSeveral), cx))).into_any_element());
+            if self.apps.view == View::Updates {
+                let start = Button::new("update-several").subtle().disabled(picked.is_empty()).content(icon_and_text(glyphs::DOWNLOAD, "Update"));
+                out.push(start.on_click(move |_, _, cx| go.update(cx, |this, cx| this.update_picked(cx))).into_any_element());
+            } else {
+                let start = Button::new("uninstall-several").subtle().disabled(picked.is_empty()).content(icon_and_text(glyphs::DELETE, "Uninstall"));
+                out.push(start.on_click(move |_, _, cx| go.update(cx, |this, cx| this.show_over(Some(Over::ConfirmSeveral), cx))).into_any_element());
+            }
             let cancel = Button::new("stop-choosing").subtle().content(icon_and_text(glyphs::CANCEL, "Cancel"));
             out.push(cancel.on_click(move |_, _, cx| stop.update(cx, |this, cx| this.choose_several(false, cx))).into_any_element());
             return out;
         }
         let is_small = has_pane || Self::width(window) != Width::Wide;
-        if !is_small && self.apps.is_read {
+        let is_updates = self.apps.view == View::Updates;
+        if is_updates && !is_small && !shown.is_empty() {
+            out.push(total(words::count(shown.len(), "update")).mr(px(4.)).into_any_element());
+        }
+        if !is_small && self.apps.is_read && !is_updates {
             let some = shown.len() < self.apps.all.len() && self.apps.view == View::All;
             let count = if some { format!("{} of {}", shown.len(), words::count(self.apps.all.len(), "app")) } else { words::count(shown.len(), "app") };
             let text = if bytes(shown) == 0 { count } else { format!("{count}, {}", words::size(bytes(shown))) };
             out.push(total(text).mr(px(4.)).into_any_element());
         }
-        if self.apps.view != View::Preinstalled {
+        if self.apps.view != View::Preinstalled && (!is_updates || self.count_updates() > 0) {
             out.push(self.source_filter(is_small, cx));
         }
         let choose = this.clone();
-        out.push(icon_button("choose", glyphs::CHECK_LIST, "Choose several apps", move |_, cx| choose.update(cx, |this, cx| this.choose_several(true, cx))).into_any_element());
+        if !is_updates || !shown.is_empty() {
+            out.push(icon_button("choose", glyphs::CHECK_LIST, "Choose several apps", move |_, cx| choose.update(cx, |this, cx| this.choose_several(true, cx))).into_any_element());
+        }
         let again = this;
         let menu = MenuFlyout::new("list-menu")
             .placement(FlyoutPlacementMode::BottomEdgeAlignedRight)
@@ -373,6 +387,8 @@ impl Shell {
             look::centred(ProgressRing::new("reading").accessibility_label("Looking for installed apps")).into_any_element()
         } else if self.apps.view == View::Preinstalled {
             div().flex_1().min_h_0().pt(px(12.)).flex().flex_col().child(self.preinstalled(&shown, window, cx)).into_any_element()
+        } else if self.apps.view == View::Updates {
+            div().flex_1().min_h_0().pt(px(12.)).flex().flex_col().child(self.updates_view(window, cx)).into_any_element()
         } else if shown.is_empty() {
             self.nothing_found(cx)
         } else {
@@ -497,16 +513,40 @@ impl Shell {
                 let flyout = flyout.clone();
                 plain_icon_button("app-more", glyphs::MORE, "More").on_click(move |_, window, cx| flyout.show(window, cx))
             });
-        let (folder, copy, again) = (this.clone(), this.clone(), this);
+        let (reset, reset_id, reset_name) = (this.clone(), app.id.clone(), app.name.clone());
+        let (size, days) = (more.data.filter(|b| *b > 0), self.settings.days);
+        // It opens from the menu, so what it points to cannot be seen.
+        let reset = Flyout::new("reset")
+            .placement(FlyoutPlacementMode::BottomEdgeAlignedLeft)
+            .open(self.over == Some(Over::ConfirmReset))
+            .on_open_change(Self::over_changed(&this, Over::ConfirmReset))
+            .target(|_, _, _| div().w(px(1.)).h(px(32.)))
+            .content(move |_, _, cx| {
+                let size = size.map(|b| format!(", up to {}", words::size(b))).unwrap_or_default();
+                let text = format!("The app stays, but starts like new. Its settings, sign-ins and cache go{size}. Your own files stay. You can undo this for {days} days.");
+                let (go, id) = (reset.clone(), reset_id.clone());
+                let yes = Button::new("yes").accent().content("Reset").on_click(move |_, _, cx| go.update(cx, |this, cx| this.reset_app(&id, cx)));
+                question(format!("Reset {reset_name}?"), text.into(), yes, cx)
+            });
+        let reset = div().absolute().left_0().top_0().child(reset);
+        let (folder, copy, again, wants_reset) = (this.clone(), this.clone(), this.clone(), this);
         let (id_1, id_2, id_3) = (app.id.clone(), app.id.clone(), app.id.clone());
         menu = menu.item(MenuFlyoutItem::new("Open its folder").icon(glyphs::FOLDER_OPEN).on_click(move |_, cx| folder.update(cx, |this, cx| this.open_folder_of(&id_1, cx))));
         if more.can_install_again {
             menu = menu.item(MenuFlyoutItem::new("Install again").icon(glyphs::DOWNLOAD).on_click(move |_, cx| again.update(cx, |this, cx| this.install_again(&id_2, cx))));
         }
+        if more.can_reset {
+            let item = MenuFlyoutItem::new("Reset").icon(glyphs::RESET_DRIVE).disabled(self.is_resetting);
+            menu = menu.item(item.on_click(move |window, cx| {
+                let this = wants_reset.clone();
+                // Only after the menu has closed, because only one can be open.
+                window.defer(cx, move |_, cx| this.update(cx, |this, cx| this.show_over(Some(Over::ConfirmReset), cx)));
+            }));
+        }
         menu = menu.item(MenuFlyoutSeparator).item(
             MenuFlyoutItem::new("Copy details").icon(glyphs::COPY).keyboard_accelerator_text("Ctrl+C").on_click(move |_, cx| copy.update(cx, |this, cx| this.copy_details(&id_3, cx))),
         );
-        div().flex().gap(px(8.)).child(ask).children(change).child(menu)
+        div().relative().flex().gap(px(8.)).child(reset).child(ask).children(change).child(menu)
     }
 
     pub fn link(id: &'static str, text: impl Into<SharedString>, on_click: impl Fn(&mut App) + 'static) -> HyperlinkButton {

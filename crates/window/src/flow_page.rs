@@ -56,13 +56,9 @@ impl Flow {
 }
 
 impl Shell {
-    fn crumbs(&self, flow: &Flow, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// The title of a page that lies behind another one.
+    pub fn crumbs(&self, from: &'static str, name: SharedString, window: &Window, cx: &mut Context<Self>) -> Div {
         let this = cx.entity();
-        let from = match flow.from {
-            Route::Leftovers => "Leftovers",
-            Route::History => "History",
-            _ => "Apps",
-        };
         // The bar of WinUI has only small letters, and this is the title of the page.
         let back = div()
             .id("crumb")
@@ -73,13 +69,18 @@ impl Shell {
             .on_click(move |_, _, cx| this.update(cx, |this, cx| this.go_back(cx)))
             .child(from);
         let line = look::font(div(), TypeRamp::Title, cx).flex().items_center().gap(px(12.));
-        let line = line.child(back).child(icon(glyphs::CHEVRON_RIGHT, 14.).foreground(sign_color(Mood::Plain, cx))).child(look::say(flow.name.clone()));
+        let line = line.child(back).child(icon(glyphs::CHEVRON_RIGHT, 14.).foreground(sign_color(Mood::Plain, cx))).child(look::say(name));
         div().flex_none().px(px(Self::edge(window))).pt(px(24.)).pb(px(12.)).child(line).children(self.notice_bar(cx))
     }
 
     pub fn flow_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(flow) = self.flow.take() else { return div().into_any_element() };
-        let head = self.crumbs(&flow, window, cx);
+        let from = match flow.from {
+            Route::Leftovers => "Leftovers",
+            Route::History => "History",
+            _ => "Apps",
+        };
+        let head = self.crumbs(from, flow.name.clone(), window, cx);
         let rest = match &flow.stage {
             Stage::Review => self.review(&flow, window, cx),
             Stage::Queue => self.queue(&flow, window, cx),

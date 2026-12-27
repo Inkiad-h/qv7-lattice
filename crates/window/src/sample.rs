@@ -1,12 +1,15 @@
 //! Made-up apps, and every page as it was drawn. Only for pictures, so that they
 //! can be compared with the drawings. The numbers are those of the drawings.
+use crate::from_list::Plan;
 use crate::look::Logo;
 use crate::shell::Shell;
 use crate::small::{Page, Small};
 use crate::state::*;
 use engine::details::{Start, Switch};
+use engine::carry::{self, Carried, Planned};
 use engine::review::Sign;
-use engine::{App, Choice, Day, Group, Line, Origin, Section, Sort};
+use engine::updates::{Step, Update, Updates};
+use engine::{Again, App, Choice, Day, Group, Line, Origin, Section, Sort};
 use gpui::Context;
 use gpui_winui::icons::{Glyph, glyphs};
 use rules::{Hive, Item, RegPath, WinPath};
@@ -64,6 +67,11 @@ fn fill(shell: &mut Shell) {
     };
     shell.apps = Apps { all: Rc::new(APPS.iter().map(app).collect()), is_read: true, ..Default::default() };
     shell.apps.logos = APPS.iter().map(|a| (a.0.to_string(), drawn(a.6))).collect();
+    shell.settings.looks_for_updates = true;
+    let update = |id: &str, from: &str, to: &str| Update { app_id: id.into(), package: "Made.Up".into(), from: from.into(), to: to.into(), listed: "6.2.1".into() };
+    let found = vec![update("Forge Code", "3.4.0", "3.5.1"), update("Nimbus Recorder", "6.2.1", "6.3.0"), update("Palette Studio", "12.1", "12.2")];
+    // On the day of the drawings, at 09:12.
+    shell.news = News { known: Updates::of(NOW - 18 * 60, found), ..Default::default() };
     let gone: [(&str, (u32, u32, Glyph)); 6] = [
         ("Tandem Radio", (0x19B39A, 0x0B7C6C, glyphs::RADIO_BULLET)),
         ("Vault Keys", (0x5B6B86, 0x36435B, glyphs::LOCK)),
@@ -92,8 +100,27 @@ fn fill(shell: &mut Shell) {
         past(9, "Reef Maps", 12, 64.0, 0, Fate::Kept, true),
         past(18, "Frame Shop", 58, 931.5, 2, Fate::Kept, false),
         past(24, "Quill Notes", 8, 5.2, 0, Fate::BroughtBack(day(2026, 12, 4)), false),
+        Past { is_reset: true, ..past(26, "Kestrel VPN", 9, 12.4, 0, Fate::Kept, true) },
         past(37, "Abacus", 15, 38.1, 0, Fate::Deleted(day(2026, 12, 21)), false),
     ];
+}
+
+/// The list from another PC.
+fn plan() -> Plan {
+    let app = |name: &str, website: Option<&str>, again: Option<Again>| {
+        let made = APPS.iter().find(|a| a.0 == name).expect("a made-up app");
+        Planned { name: name.into(), maker: made.1.into(), origin: made.2, again, website: website.map(Into::into) }
+    };
+    let winget = |name, package: &str| app(name, None, Some(Again::Winget(package.into())));
+    let store = |name, family: &str| app(name, None, Some(Again::Store(family.into())));
+    let list = Carried {
+        name: "My apps, 27 December".into(),
+        all: 9,
+        here: 3,
+        easy: vec![winget("Forge Code", "ForgeTools.ForgeCode"), winget("Nimbus Recorder", "NimbusLabs.Nimbus"), store("Cobalt Sync", "x_y"), store("Lumen Player", "x_z")],
+        yourself: vec![app("Palette Studio", Some("https://palette.example"), None), app("Drift Racer", None, Some(Again::Steam(1)))],
+    };
+    Plan::new(Ok(list), 0)
 }
 
 fn details(id: &str) -> Details {
@@ -110,6 +137,7 @@ fn details(id: &str) -> Details {
         is_well_known: true,
         can_change: true,
         can_install_again: true,
+        can_reset: true,
     }
 }
 
@@ -209,7 +237,12 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("15-sources", (1120., 740.), false),
     ("16-unused", (1120., 740.), false),
     ("17-preinstalled", (1120., 740.), false),
+    ("18-updates", (1120., 740.), false),
+    ("18b-turn-on", (1120., 740.), false),
+    ("18c-updating", (1120., 740.), false),
+    ("18d-up-to-date", (1120., 740.), false),
     ("19-menu", (1120., 740.), false),
+    ("19b-reset", (1120., 740.), false),
     ("20-uninstalling", (1120., 740.), false),
     ("21-review", (1120., 1000.), false),
     ("21-review-dark", (1120., 740.), true),
@@ -228,6 +261,11 @@ pub const SCREENS: &[(&str, (f32, f32), bool)] = &[
     ("33-queue", (1120., 740.), false),
     ("34-review-several", (1120., 740.), false),
     ("34b-one-gone", (1120., 740.), false),
+    ("35-from-a-list", (1120., 740.), false),
+    ("35b-installing", (1120., 740.), false),
+    ("35c-no-list", (1120., 740.), false),
+    ("35-narrow-list", (500., 700.), false),
+    ("18-narrow-updates", (500., 700.), false),
     ("57-medium", (800., 700.), false),
     ("58-narrow", (500., 700.), false),
     ("59-narrow-details", (500., 700.), false),
@@ -249,6 +287,39 @@ pub fn show(name: &str, shell: &mut Shell, cx: &mut Context<Shell>) {
         "02" | "59" => shell.apps.open = Some(details("Nimbus Recorder")),
         "03" => (shell.apps.open, shell.over) = (Some(details("Nimbus Recorder")), Some(Over::ConfirmUninstall)),
         "19" => (shell.apps.open, shell.over) = (Some(details("Nimbus Recorder")), Some(Over::AppMenu)),
+        "19b" => (shell.apps.open, shell.over) = (Some(details("Nimbus Recorder")), Some(Over::ConfirmReset)),
+        "18" => {
+            shell.apps.view = View::Updates;
+            if name == "18-updates" {
+                shell.over = Some(Over::UpdateMenu("Forge Code".into()));
+            }
+        }
+        "18b" => (shell.apps.view, shell.settings.looks_for_updates) = (View::Updates, false),
+        "18c" => {
+            shell.apps.view = View::Updates;
+            shell.news.doing = [
+                ("Forge Code".into(), Doing::At(Step::Downloading(0.45))),
+                ("Nimbus Recorder".into(), Doing::At(Step::Waiting)),
+                ("Palette Studio".into(), Doing::Failed("Its installer ended with the number 5.".into())),
+            ]
+            .into();
+        }
+        "18d" => (shell.apps.view, shell.news.known) = (View::Updates, Updates::of(NOW - 18 * 60, vec![])),
+        "35" => {
+            shell.plan = Some(plan());
+            (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
+        }
+        "35b" => {
+            let mut plan = plan();
+            plan.is_at_work = true;
+            plan.doing = vec![Doing::Done { needs_restart: false }, Doing::At(Step::Installing), Doing::Failed("The Store does not have it any more.".into()), Doing::At(Step::Waiting)];
+            shell.plan = Some(plan);
+            (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
+        }
+        "35c" => {
+            shell.plan = Some(Plan::new(Err(carry::NOT_A_LIST.into()), 0));
+            (shell.route, shell.back) = (Route::FromList, vec![Route::Settings]);
+        }
         "04" => {
             let apps = shell.apps.all.iter().enumerate().map(|(i, a)| App { size: a.size.filter(|_| i < 3), ..a.clone() });
             shell.apps.all = Rc::new(apps.collect());

@@ -38,6 +38,24 @@ pub struct Newer {
     pub keys: Vec<String>,
 }
 
+/// What to install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted<'a> {
+    /// By the name of the package. The Store's own packages have numbers without a dot.
+    Package(&'a str),
+    /// A Store app, by its family name.
+    Family(&'a str),
+}
+
+impl Wanted<'_> {
+    fn is_in_store(self) -> bool {
+        match self {
+            Wanted::Package(name) => !name.contains('.'),
+            Wanted::Family(_) => true,
+        }
+    }
+}
+
 /// How far an installation is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -97,10 +115,10 @@ impl Winget {
     }
 
     /// The installed apps and winget's own packages, joined.
-    fn catalog(&self, behaviour: CompositeSearchBehavior) -> Result<PackageCatalog, String> {
+    fn catalog(&self, source: PredefinedPackageCatalog, behaviour: CompositeSearchBehavior) -> Result<PackageCatalog, String> {
         let joined = || {
-            let source = self.manager.GetPredefinedPackageCatalog(PredefinedPackageCatalog::OpenWindowsCatalog)?;
-            // The user has agreed by turning this on.
+            let source = self.manager.GetPredefinedPackageCatalog(source)?;
+            // The user has agreed by turning this on, or by installing from it.
             _ = source.SetAcceptSourceAgreements(true);
             let options: CreateCompositePackageCatalogOptions = make(&COMPOSITE)?;
             options.Catalogs()?.Append(&source)?;
@@ -114,13 +132,17 @@ impl Winget {
         }
     }
 
-    /// All packages in there, or only the one with this name.
-    fn find(catalog: &PackageCatalog, package: Option<&str>) -> Result<Vec<CatalogPackage>, String> {
+    /// All packages in there, or only the one that is wanted.
+    fn find(catalog: &PackageCatalog, wanted: Option<Wanted>) -> Result<Vec<CatalogPackage>, String> {
         let options = || {
             let options: FindPackagesOptions = make(&FIND)?;
-            if let Some(name) = package {
+            if let Some(wanted) = wanted {
+                let (field, name) = match wanted {
+                    Wanted::Package(name) => (PackageMatchField::Id, name),
+                    Wanted::Family(name) => (PackageMatchField::PackageFamilyName, name),
+                };
                 let filter: PackageMatchFilter = make(&FILTER)?;
-                filter.SetField(PackageMatchField::Id)?;
+                filter.SetField(field)?;
                 filter.SetOption(PackageFieldMatchOption::EqualsCaseInsensitive)?;
                 filter.SetValue(&HSTRING::from(name))?;
                 options.Filters()?.Append(&filter)?;
@@ -139,7 +161,7 @@ impl Winget {
 
     /// Installed apps that have a newer version. `go_on` can end it.
     pub fn newer(&self, go_on: &dyn Fn() -> bool) -> Result<Vec<Newer>, String> {
-        let catalog = self.catalog(CompositeSearchBehavior::LocalCatalogs)?;
+        let catalog = self.catalog(PredefinedPackageCatalog::OpenWindowsCatalog, CompositeSearchBehavior::LocalCatalogs)?;
         let mut out = Vec::new();
         for package in Self::find(&catalog, None)? {
             if !go_on() {
@@ -156,25 +178,27 @@ impl Winget {
 
     /// The page on which the maker tells what is new, if there is one.
     pub fn news(&self, package: &str) -> Result<Option<String>, String> {
-        let one = self.one(package, CompositeSearchBehavior::RemotePackagesFromRemoteCatalogs)?;
+        let one = self.one(Wanted::Package(package), CompositeSearchBehavior::RemotePackagesFromRemoteCatalogs)?;
         let page = one.DefaultInstallVersion().and_then(|v| v.GetCatalogPackageMetadata()).and_then(|m| m.ReleaseNotesUrl());
         Ok(page.ok().map(|p| p.to_string()).filter(|p| p.starts_with("https://")))
     }
 
-    fn one(&self, package: &str, behaviour: CompositeSearchBehavior) -> Result<CatalogPackage, String> {
-        let catalog = self.catalog(behaviour)?;
-        Self::find(&catalog, Some(package))?.into_iter().next().ok_or_else(|| "Winget does not have it any more.".into())
+    fn one(&self, wanted: Wanted, behaviour: CompositeSearchBehavior) -> Result<CatalogPackage, String> {
+        let is_in_store = wanted.is_in_store();
+        let source = if is_in_store { PredefinedPackageCatalog::MicrosoftStore } else { PredefinedPackageCatalog::OpenWindowsCatalog };
+        let catalog = self.catalog(source, behaviour)?;
+        Self::find(&catalog, Some(wanted))?.into_iter().next().ok_or_else(|| if is_in_store { "The Store does not have it any more.".into() } else { "Winget does not have it any more.".into() })
     }
 
     /// Installs the newest version over the one that is there, without questions.
     pub fn update(&self, package: &str, stop: &AtomicBool, tell: &dyn Fn(Step)) -> Result<Ended, String> {
-        let one = self.one(package, CompositeSearchBehavior::LocalCatalogs)?;
+        let one = self.one(Wanted::Package(package), CompositeSearchBehavior::LocalCatalogs)?;
         let options = Self::quietly().map_err(|e| sentence(&e))?;
         follow(self.manager.UpgradePackageAsync(&one, &options), stop, tell)
     }
 
-    pub fn install(&self, package: &str, stop: &AtomicBool, tell: &dyn Fn(Step)) -> Result<Ended, String> {
-        let one = self.one(package, CompositeSearchBehavior::RemotePackagesFromRemoteCatalogs)?;
+    pub fn install(&self, wanted: Wanted, stop: &AtomicBool, tell: &dyn Fn(Step)) -> Result<Ended, String> {
+        let one = self.one(wanted, CompositeSearchBehavior::RemotePackagesFromRemoteCatalogs)?;
         let options = Self::quietly().map_err(|e| sentence(&e))?;
         follow(self.manager.InstallPackageAsync(&one, &options), stop, tell)
     }
