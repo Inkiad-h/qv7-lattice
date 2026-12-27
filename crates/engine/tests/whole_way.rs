@@ -353,6 +353,8 @@ fn newer_and_like_new() {
 #[test]
 #[ignore]
 fn several_apps() {
+    // SAFETY: no other thread runs yet.
+    unsafe { std::env::set_var("OCD_TIMES", "1") };
     bring_description();
     assert!(is_throw_away_machine(), "this installs and uninstalls apps");
     const SEVERAL: [(&str, &str); 9] = [

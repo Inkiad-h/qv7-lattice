@@ -101,7 +101,12 @@ pub fn remove_step_by_step(
     for item in wanted {
         match agree(pc, &now, item, options) {
             Ok(keeps) => agreed.push((item, keeps)),
-            Err(problem) => outcome.stayed.push((item.clone(), problem)),
+            Err(problem) => {
+                if std::env::var_os("OCD_TIMES").is_some() {
+                    println!("    not agreed: {item}: {problem:?}, {:?}, there {}", now.iter().find(|f| f.item == *item).map(|f| &f.verdict), is_there(item, pc));
+                }
+                outcome.stayed.push((item.clone(), problem));
+            }
         }
     }
     // What is further inside goes first, so that it is still where it was.
