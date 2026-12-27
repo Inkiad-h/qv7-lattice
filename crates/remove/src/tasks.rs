@@ -228,3 +228,38 @@ fn a_task_comes_back_with_its_rights() {
     }
     assert_eq!(wrong, Vec::<String>::new());
 }
+
+#[test]
+#[ignore = "makes a task, so only for machines that are thrown away"]
+fn probe_old_format() {
+    assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+    let trigger = "<CalendarTrigger><StartBoundary>2026-12-27T03:05:00</StartBoundary><Repetition><Interval>PT4H</Interval><Duration>P1D</Duration></Repetition><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>";
+    let mut at = 0;
+    let mut one = |version: &str, author: &str, trigger: &str, sign_in: i32| {
+        for (how, first, second) in [("set 0", "", 0), ("set 16", "", 16), ("with it", "D:(A;;FX;;;SY)", -1), ("with it, all", "D:(A;;FX;;;SY)(A;;FA;;;BA)(A;;FA;;;SY)", -1), ("with it, then set", "D:(A;;FA;;;BA)(A;;FA;;;SY)", 0)] {
+            at += 1;
+            let path = format!("\\zorblax-old-{at}");
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-16"?><Task version="{version}" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo>{author}</RegistrationInfo><Triggers>{trigger}</Triggers><Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><Priority>5</Priority></Settings><Actions Context="Author"><Exec><Command>C:\Zorblax\zorblax.exe</Command></Exec></Actions></Task>"#
+            );
+            let answer = with_service(|service| unsafe {
+                let (root, none) = (service.GetFolder(&BSTR::from(r"\"))?, VARIANT::default());
+                let sddl = if first.is_empty() { VARIANT::default() } else { VARIANT::from(first) };
+                let made = root.RegisterTask(&BSTR::from(path.as_str()), &BSTR::from(xml.as_str()), TASK_CREATE.0, &none, &none, TASK_LOGON_TYPE(sign_in), &sddl)?;
+                let set = (second >= 0).then(|| made.SetSecurityDescriptor(&BSTR::from("D:(A;;FX;;;SY)"), second));
+                let now = made.GetSecurityDescriptor(WHO_MAY).map(|t| t.to_string());
+                Ok(format!("set {set:?}, now {now:?}, xml has it {:?}", made.Xml().map(|x| x.to_string().contains("SecurityDescriptor"))))
+            });
+            println!("{version} | author {} | trigger {} | {sign_in} | {how}: {answer:?}", !author.is_empty(), !trigger.is_empty());
+        }
+    };
+    for version in ["1.1", "1.2", "1.3"] {
+        one(version, "", "", 5);
+        one(version, "<Author>someone</Author>", trigger, 5);
+    }
+    one("1.2", "", trigger, 5);
+    one("1.2", "<Author>someone</Author>", "", 5);
+    println!("with the rights of an admin: {:?}", crate::use_admin_rights());
+    one("1.1", "", "", 5);
+    one("1.2", "", "", 5);
+}
