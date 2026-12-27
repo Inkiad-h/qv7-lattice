@@ -416,7 +416,10 @@ fn apps_come_back() {
             println!("uninstalled: {}", matches!(uninstall(&work, &quiet(app, words)), Ended::Left(_) | Ended::NothingLeft));
         }
         assert!(find("Notepad++").is_none() && find("WinMerge").is_none());
-        std::fs::remove_dir_all(settings.parent().unwrap()).unwrap();
+        // Its own uninstaller may have taken the settings along already.
+        _ = std::fs::remove_dir_all(settings.parent().unwrap());
+        _ = std::fs::remove_file(&mine);
+        assert!(!settings.exists() && !mine.exists());
         for app in &apps {
             _ = std::fs::remove_dir_all(app.installed.app.folders[0].as_str());
         }
