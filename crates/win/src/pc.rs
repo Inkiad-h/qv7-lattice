@@ -12,7 +12,8 @@ use rules::{App, Claim, Evidence, Facts, Hive, Item, Kind, ONE_SIGN, Places, Pre
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// An app together with everything known to be its own. This is what must be
@@ -122,6 +123,42 @@ pub struct Pc {
     late: OnceLock<Late>,
     /// The names of the files in `Common Files`, in small letters.
     common: OnceLock<HashSet<String>>,
+    pub(crate) seen: Seen,
+}
+
+/// What was read from programs already. Going through all apps asks for the same
+/// ones again and again.
+#[derive(Default)]
+pub(crate) struct Seen {
+    programs: Mutex<HashMap<String, Arc<Vec<String>>>>,
+    companies: Mutex<HashMap<PathBuf, Arc<str>>>,
+}
+
+impl Seen {
+    /// The programs of an app, by its id.
+    pub fn programs(&self, app: &App) -> Arc<Vec<String>> {
+        remember(&self.programs, &app.id, || naming::programs_of(app).into())
+    }
+
+    /// The company that a program names. Empty when it names none.
+    pub fn company(&self, file: &Path) -> Arc<str> {
+        remember(&self.companies, file, || crate::version::names(file).1.into())
+    }
+}
+
+/// Reads without holding the lock, so that the others need not wait.
+fn remember<K, Q, V: Clone>(kept: &Mutex<HashMap<K, V>>, key: &Q, read: impl FnOnce() -> V) -> V
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash,
+    Q: ToOwned<Owned = K> + Eq + std::hash::Hash + ?Sized,
+{
+    let lock = || kept.lock().unwrap_or_else(|broken| broken.into_inner());
+    if let Some(value) = lock().get(key) {
+        return value.clone();
+    }
+    let value = read();
+    lock().insert(key.to_owned(), value.clone());
+    value
 }
 
 pub(crate) fn list_folders(root: &WinPath) -> Vec<WinPath> {
@@ -262,7 +299,7 @@ impl Pc {
         let world = world_of(&folders, &apps);
         timings.push(("everything together", start.elapsed()));
         let going_away = crate::folders::going_away();
-        Pc { folders, apps, listed, complete, going_away, registrations, running, links: ids, numbers: OnceLock::new(), data, timings, world, late: OnceLock::new(), common: OnceLock::new() }
+        Pc { folders, apps, listed, complete, going_away, registrations, running, links: ids, numbers: OnceLock::new(), data, timings, world, late: OnceLock::new(), common: OnceLock::new(), seen: Seen::default() }
     }
 
     /// This PC as if this app were uninstalled already. For apps that cannot be

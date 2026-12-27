@@ -117,7 +117,7 @@ impl Pc {
     pub(crate) fn kin(&self, known: &Known) -> Vec<Kin> {
         let is_makers = |other: &&App| known.makers.iter().any(|m| is_same_maker(m, &other.publisher));
         let names_of = |other: &App| {
-            let programs = naming::programs_of(other);
+            let programs = self.seen.programs(other);
             let stems = programs.iter().filter_map(|p| Some(p.rsplit_once('.')?.0.to_string()));
             stems.chain([rules::name_without_version(&other.name)]).map(|n| naming::letters(&n)).collect()
         };
@@ -178,7 +178,7 @@ impl Pc {
         let (app, makers) = (&known.installed.app, self.only_app_of(known));
         let Some(since) = known.since.filter(|_| !makers.is_empty()) else { return vec![] };
         let is_makers = |file: &Path| {
-            let company = crate::version::names(file).1;
+            let company = self.seen.company(file);
             (!company.is_empty()).then(|| makers.iter().any(|m| same_name(m, &company)))
         };
         let is_new = |folder: &WinPath| made_at(folder.as_str().as_ref()).is_some_and(|made| made >= since);

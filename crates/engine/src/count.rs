@@ -161,6 +161,21 @@ mod tests {
             news.into_inner()
         };
         let first = run(false);
+        let pc = work.recent_pc();
+        for round in 0..2 {
+            let mut slow = Vec::new();
+            for app in &apps {
+                let Some(mut known) = details::known_of(&pc, &app.app.id).cloned() else { continue };
+                let at = Instant::now();
+                pc.complete(&mut known);
+                let completed = at.elapsed().as_millis();
+                let found = pc.check(&known, &|| false);
+                slow.push((at.elapsed().as_millis(), completed, found.len(), app.app.name.clone()));
+            }
+            slow.sort_by_key(|s| std::cmp::Reverse(s.0));
+            println!("round {round}: {} ms, completing {} ms", slow.iter().map(|s| s.0).sum::<u128>(), slow.iter().map(|s| s.1).sum::<u128>());
+            slow.iter().take(12).for_each(|s| println!("  {s:?}"));
+        }
         assert!(!first.is_empty());
         let again = run(false);
         assert_eq!(first, again);
