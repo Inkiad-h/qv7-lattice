@@ -1,5 +1,5 @@
 //! The Apps page: the list with its four views, and what one app is.
-use crate::look::{self, body, caption, card, color, divider, icon, icon_and_text, icon_button, logo, message, plain_icon_button, quiet, say, strong, tick_box, two_lines};
+use crate::look::{self, body, caption, card, color, divider, icon, icon_and_text, icon_button, logo, message, plain_icon_button, Quiet as _, say, strong, tick_box, two_lines};
 use crate::shell::{Shell, Width};
 use crate::state::*;
 use engine::app::Order;
@@ -63,7 +63,7 @@ fn spoken(app: &Installed) -> SharedString {
 
 fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], is_measured: bool, cx: &App) -> AnyElement {
     let cell = |column: &Column| {
-        let base = div().w(px(column.width())).flex_none().truncate().text_color(quiet(cx));
+        let base = div().w(px(column.width())).flex_none().truncate().quietly(cx);
         let base = if *column == Column::Size { base.text_right() } else { base };
         match column {
             // A grey block says that the size is still coming.
@@ -73,7 +73,7 @@ fn row(app: &Installed, picture: Option<&look::Logo>, columns: &[Column], is_mea
             _ => base.child(column.text(app)),
         }
     };
-    let maker = look::font(div(), TypeRamp::Caption, cx).truncate().text_color(quiet(cx)).child(app.maker.clone());
+    let maker = look::font(div(), TypeRamp::Caption, cx).truncate().quietly(cx).child(app.maker.clone());
     div()
         .h(look::tall(56., 2.))
         .w_full()
@@ -115,7 +115,7 @@ impl Shell {
     fn tools(&self, shown: &[Installed], has_pane: bool, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let this = cx.entity();
         let bytes = |list: &[Installed]| list.iter().filter_map(|a| a.size).sum::<u64>();
-        let total = |text: String| look::font(div(), TypeRamp::Body, cx).whitespace_nowrap().text_color(quiet(cx)).child(say(text));
+        let total = |text: String| look::font(div(), TypeRamp::Body, cx).whitespace_nowrap().quietly(cx).child(say(text));
         let mut out: Vec<AnyElement> = Vec::new();
         if self.apps.is_choosing {
             let picked: Vec<Installed> = self.apps.all.iter().filter(|a| self.apps.picked.contains(&a.id)).cloned().collect();
@@ -244,7 +244,7 @@ impl Shell {
                 (true, false) => format!("{name}, sorted upwards"),
                 (true, true) => format!("{name}, sorted downwards"),
             };
-            let text = look::font(div(), TypeRamp::Caption, cx).flex().items_center().gap(px(6.)).text_color(quiet(cx)).child(name).children(mark);
+            let text = look::font(div(), TypeRamp::Caption, cx).flex().items_center().gap(px(6.)).quietly(cx).child(name).children(mark);
             Button::new(name)
                 .subtle()
                 .padding(Thickness::new(8., 3., 8., 3.))
@@ -306,7 +306,7 @@ impl Shell {
             return look::centred(message(sign.into_any_element(), "None of them are left", "Nothing that came with this PC can still be uninstalled.", vec![], cx)).into_any_element();
         }
         let mut cards = div().flex().flex_col().gap(px(4.)).child(
-            div().mb(px(12.)).child(body("These came with Windows or with the PC. Apps that Windows needs are not in this list.", cx).text_color(quiet(cx))),
+            div().mb(px(12.)).child(body("These came with Windows or with the PC. Apps that Windows needs are not in this list.", cx).quietly(cx)),
         );
         for app in shown {
             let (this, id) = (cx.entity(), app.id.clone());
@@ -395,7 +395,7 @@ impl Shell {
         } else {
             let note = (self.apps.view == View::Unused).then(|| {
                 let text = "Over 500 MB, and not opened for 3 months or longer. “Last used” is an estimate, so OCD ticks nothing here.";
-                div().pt(px(4.)).pb(px(4.)).child(body(text, cx).text_color(quiet(cx)))
+                div().pt(px(4.)).pb(px(4.)).child(body(text, cx).quietly(cx))
             });
             // The rows have an edge of their own.
             let list = div().flex_1().min_h_0().mx(px(-4.)).flex().flex_col().child(self.list(shown, columns.clone(), cx));
@@ -425,10 +425,10 @@ impl Shell {
         let about = [Some(app.maker.clone()).filter(|m| !m.is_empty()), Some(format!("version {}", app.version)).filter(|_| !app.version.is_empty())];
         let about = about.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let top = div().flex().items_start().justify_between().child(logo(self.apps.logos.get(&app.id), 48., cx)).children(close);
-        let name = div().child(look::subtitle(app.name.clone(), cx)).when(!about.is_empty(), |d| d.child(body(about, cx).text_color(quiet(cx))));
+        let name = div().child(look::subtitle(app.name.clone(), cx)).when(!about.is_empty(), |d| d.child(body(about, cx).quietly(cx)));
 
         let fact = |name: &'static str, value: String| {
-            div().id(name).h(look::tall(28., 1.)).flex().items_center().justify_between().gap(px(12.)).child(body(name, cx).flex_none().text_color(quiet(cx))).child(body(value, cx).truncate())
+            div().id(name).h(look::tall(28., 1.)).flex().items_center().justify_between().gap(px(12.)).child(body(name, cx).flex_none().quietly(cx)).child(body(value, cx).truncate())
         };
         let unknown = || "Not known".to_string();
         let facts = div()

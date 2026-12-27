@@ -49,6 +49,16 @@ pub fn set(on: bool) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Whether the catcher starts with Windows. When it should, but its folder has been
+/// moved, the entry gets the new place.
+pub fn mend() -> bool {
+    let Some(command) = Key::open_at(Hive::User, RUN).ok().and_then(|k| k.text("", NAME)) else { return false };
+    if std::path::Path::new(command.trim().trim_matches('"')).is_file() {
+        return true;
+    }
+    set(true).is_ok()
+}
+
 /// Starts this program once more after the next restart, with these words.
 pub fn after_restart(words: &str) -> Result<(), Problem> {
     let program = std::env::current_exe()?;

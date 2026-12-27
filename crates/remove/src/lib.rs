@@ -58,7 +58,9 @@ fn agree<'a>(pc: &Pc, now: &'a [Found], item: &Item, options: Options) -> Result
     let found = now.iter().find(|f| f.item == *item);
     // By now it may go as a part of something larger.
     let Some(found) = found.or_else(|| now.iter().find(|f| f.takes(item))) else {
-        return Err(if is_there(item, pc) { Problem::NotAgreed } else { Problem::Gone });
+        // An uninstaller may have told Windows by now to delete it at the next restart.
+        let goes_anyway = item.path().is_some_and(|p| pc.going_away.contains(p));
+        return Err(if !goes_anyway && is_there(item, pc) { Problem::NotAgreed } else { Problem::Gone });
     };
     match (&found.verdict.veto, found.verdict.rating) {
         (Some(Veto::Running(_)), _) if !options.close_programs => Err(Problem::InUse),

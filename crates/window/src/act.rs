@@ -113,6 +113,16 @@ impl Shell {
         self.use_theme(cx);
         if !self.settings.is_begun {
             self.route = Route::Welcome;
+        } else if self.settings.notices {
+            self.work(
+                cx,
+                |_| watching::mend(),
+                |this, is_on, cx| {
+                    // Somebody has switched it off elsewhere. The setting shows what is true.
+                    this.settings.notices = is_on;
+                    cx.notify();
+                },
+            );
         }
         self.read_apps(cx);
         self.read_kept(cx);

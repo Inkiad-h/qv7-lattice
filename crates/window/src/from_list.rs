@@ -1,6 +1,6 @@
 //! A list of apps, saved on one PC and installed on another.
 use crate::jobs::Works;
-use crate::look::{self, body, caption, card, color, icon, logo, message, quiet, strong, tick_box};
+use crate::look::{self, body, caption, card, color, icon, logo, message, Quiet as _, strong, tick_box};
 use crate::newer::{step_text, two_problems};
 use crate::shell::{Shell, Width};
 use crate::state::*;
@@ -198,7 +198,7 @@ impl Shell {
             1 => "1 of them is already here.".into(),
             n => format!("{n} of them are already here."),
         };
-        let intro = body(format!("“{}” has {}. {here}", list.name, words::count(list.all, "app")), cx).text_color(quiet(cx));
+        let intro = body(format!("“{}” has {}. {here}", list.name, words::count(list.all, "app")), cx).quietly(cx);
         let is_narrow = Self::width(window) == Width::Narrow;
         let mut content = div().flex().flex_col().gap(px(16.)).child(intro);
         if !list.easy.is_empty() {
@@ -254,7 +254,7 @@ impl Shell {
     fn planned_row(&self, i: usize, app: &Planned, doing: &Doing, is_at_work: bool, is_narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let is_ticked = matches!(doing, Doing::Ticked(true) | Doing::At(_));
-        let (fill, over) = (keys::SUBTLE_FILL_COLOR_SECONDARY_BRUSH, keys::SUBTLE_FILL_COLOR_TERTIARY_BRUSH);
+        let (fill, over) = (keys::LIST_VIEW_ITEM_BACKGROUND_SELECTED, keys::LIST_VIEW_ITEM_BACKGROUND_SELECTED_POINTER_OVER);
         let odd = app.odd_package().map(|p| format!("As {p}"));
         let about = [Some(app.maker.clone()).filter(|m| !m.is_empty()), odd].into_iter().flatten().collect::<Vec<_>>().join(". ");
         let (about, is_bad) = if let Doing::Failed(why) = doing { (why.to_string(), true) } else { (about, false) };
@@ -286,8 +286,8 @@ impl Shell {
             .items_center()
             .gap(px(16.))
             .rounded(px(4.))
-            .when(is_ticked, |d| d.bg(color(fill, cx)).child(mark))
-            .hover(|s| s.bg(color(if is_ticked { over } else { fill }, cx)))
+            .when(is_ticked, |d| d.bg(color(fill, cx)).text_color(color(keys::LIST_VIEW_ITEM_FOREGROUND_SELECTED, cx)).child(mark))
+            .hover(|s| s.bg(color(if is_ticked { over } else { keys::LIST_VIEW_ITEM_BACKGROUND_POINTER_OVER }, cx)).text_color(color(keys::LIST_VIEW_ITEM_FOREGROUND_POINTER_OVER, cx)))
             // The box has told it already when it was the box.
             .on_click(move |_, _, cx| this.update(cx, |this, cx| this.tick_plan(i, cx)))
             .child(div().w(px(20.)).flex_none().flex().justify_center().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(sign))
@@ -301,7 +301,7 @@ impl Shell {
                 }
                 _ => None,
             })
-            .child(body(at, cx).w(px(if is_narrow { 96. } else { 224. })).flex_none().text_color(quiet(cx)))
+            .child(body(at, cx).w(px(if is_narrow { 96. } else { 224. })).flex_none().quietly(cx))
             .into_any_element()
     }
 

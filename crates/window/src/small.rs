@@ -1,7 +1,7 @@
 //! The small window at the bottom right. It asks about the leftovers of apps that
 //! were uninstalled somewhere else, and removes them if the user wants that.
 use crate::jobs::Works;
-use crate::look::{self, Logo, body, card, color, icon, logo, quiet};
+use crate::look::{self, Logo, body, card, color, icon, logo, Quiet as _};
 use crate::state::{Settings, Theme};
 use crate::{badge, place};
 use engine::review::Tick;
@@ -260,7 +260,7 @@ impl Small {
 
     /// A picture of 48 by 48, a title, and a sentence.
     fn head(sign: Option<AnyElement>, head: impl Into<SharedString>, text: impl Into<SharedString>, cx: &App) -> Div {
-        let text = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(look::subtitle(head, cx)).child(body(text, cx).text_color(quiet(cx)));
+        let text = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(look::subtitle(head, cx)).child(body(text, cx).quietly(cx));
         div().flex().items_center().gap(px(16.)).children(sign.map(|s| div().flex_none().child(s))).child(text)
     }
 

@@ -1,5 +1,5 @@
 //! Leftovers, History, Settings and the first page.
-use crate::look::{self, body, caption, card, icon, logo, message, quiet, strong, title, two_lines};
+use crate::look::{self, body, caption, card, icon, logo, message, Quiet as _, strong, title, two_lines};
 use crate::shell::Shell;
 use crate::state::*;
 use engine::{Day, when, words};
@@ -71,7 +71,7 @@ impl Shell {
             let this = this.clone();
             move |_, _, cx| this.update(cx, |this, cx| this.show_over(Some(Over::FreeSpace), cx))
         });
-        let top = div().flex().items_center().justify_between().gap(px(12.)).child(body(intro, cx).flex_1().min_w_0().text_color(quiet(cx))).child(free);
+        let top = div().flex().items_center().justify_between().gap(px(12.)).child(body(intro, cx).flex_1().min_w_0().quietly(cx)).child(free);
 
         let today = Day::today();
         let group = |e: &Past| match today.0 - Day::of(e.number).0 {
@@ -227,7 +227,7 @@ impl Shell {
             .gap(px(24.))
             .child(crate::badge::badge(64.))
             .child(title("Uninstall apps. Leave nothing behind.", cx).text_center())
-            .child(body(text, cx).max_w(px(480.)).text_center().text_color(quiet(cx)))
+            .child(body(text, cx).max_w(px(480.)).text_center().quietly(cx))
             .child(div().w_full().child(question))
             .child(Button::new("start").accent().content("Start").on_click(move |_, _, cx| start.update(cx, |this, cx| this.start(cx))))
             .child(caption("You can change this in Settings at any time.", cx));

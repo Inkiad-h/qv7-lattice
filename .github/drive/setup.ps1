@@ -41,6 +41,22 @@ try {
         $key = ""
         foreach ($line in (reg query $root /s /f "ocd-window" 2>$null)) { if ($line -match "^HKEY") { $key = $line } elseif ($line -match "ocd-window") { Say "other trace: $key | $($line.Trim())" } }
     }
+    # The copy without an installer, and what happens when its folder is moved.
+    $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    Expand-Archive out\ocd-portable.zip C:\Tools\OCD
+    Start-Process C:\Tools\OCD\ocd-window.exe
+    Click-On $W "^Start$"
+    Check "the portable copy opens" (Find-It $W "^Apps$" 20)
+    Wait-Until "the portable catcher runs" 20 { Get-Process ocd-catcher -ErrorAction SilentlyContinue }
+    Check "it starts from its folder" ((Get-ItemProperty $run).OCD -eq '"C:\Tools\OCD\ocd-catcher.exe"')
+    Get-Process ocd-* | Stop-Process -Force
+    Start-Sleep 1
+    Move-Item C:\Tools\OCD C:\Tools\Moved
+    Start-Process C:\Tools\Moved\ocd-window.exe
+    Check "it opens after it was moved" (Find-It $W "^Apps$" 20)
+    Wait-Until "the moved catcher runs" 20 { Get-Process ocd-catcher -ErrorAction SilentlyContinue }
+    Check "it starts from its new folder" ((Get-ItemProperty $run).OCD -eq '"C:\Tools\Moved\ocd-catcher.exe"')
+    Snap "2-portable"
 } catch {
     Say "PROBLEM: $_ $($_.ScriptStackTrace)"
     Snap "problem"

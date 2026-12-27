@@ -3,7 +3,7 @@
 use gpui::{AnyElement, App, Div, ElementId, FontWeight, Hsla, Pixels, RenderImage, SharedString, Text, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
 use gpui_winui::icons::{Glyph, glyphs};
 use gpui_winui::text::{self, TextSpec, TypeRamp};
-use gpui_winui::theme::{ResourceKey, Thickness, keys};
+use gpui_winui::theme::{ResourceKey, ThemeVariant, Thickness, keys};
 use gpui_winui::{Button, CheckBox, FontIcon, ToggleSwitch, ToolTip, ToolTipExt, ToolTipService, active_theme, paint};
 use std::sync::Arc;
 
@@ -19,9 +19,16 @@ pub fn tick_box(tick: CheckBox) -> Div {
     div().w(px(20.)).flex_none().overflow_hidden().child(tick.min_w(px(20.)))
 }
 
-pub fn quiet(cx: &App) -> Hsla {
-    color(keys::TEXT_FILL_COLOR_SECONDARY_BRUSH, cx)
+/// Text that matters less. A contrast theme knows no such text, and there a row under
+/// the pointer gives all of its text another colour.
+pub trait Quiet: Styled + Sized {
+    fn quietly(self, cx: &App) -> Self {
+        let theme = active_theme(cx);
+        if theme.variant() == ThemeVariant::HighContrast { self } else { self.text_color(color(keys::TEXT_FILL_COLOR_SECONDARY_BRUSH, cx)) }
+    }
 }
+
+impl<T: Styled> Quiet for T {}
 
 /// How much larger ordinary text is than it was drawn. Windows has a setting for it.
 pub fn growth() -> f32 {
@@ -74,7 +81,7 @@ pub fn body(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
-    said(TypeRamp::Caption, text, cx).text_color(quiet(cx))
+    said(TypeRamp::Caption, text, cx).quietly(cx)
 }
 
 /// Name and explanation below each other. The name stays on one line.
@@ -150,7 +157,7 @@ pub fn logo(picture: Option<&Logo>, size: f32, cx: &App) -> AnyElement {
             .text_color(gpui::white())
             .child(icon(*glyph, size * 0.55))
             .into_any_element(),
-        None => base.text_color(quiet(cx)).child(icon(glyphs::APP_ICON_DEFAULT, size * 0.75)).into_any_element(),
+        None => base.quietly(cx).child(icon(glyphs::APP_ICON_DEFAULT, size * 0.75)).into_any_element(),
     }
 }
 
@@ -204,7 +211,7 @@ pub fn message(sign: AnyElement, head: impl Into<SharedString>, text: impl Into<
         .gap(px(12.))
         .child(div().mb(px(4.)).child(sign))
         .child(subtitle(head, cx).text_center())
-        .when(!text.is_empty(), |d| d.child(body(text, cx).text_color(quiet(cx)).text_center()))
+        .when(!text.is_empty(), |d| d.child(body(text, cx).quietly(cx).text_center()))
         .when(!buttons.is_empty(), |d| d.child(div().mt(px(18.)).flex().flex_wrap().justify_center().gap(px(8.)).children(buttons)))
 }
 

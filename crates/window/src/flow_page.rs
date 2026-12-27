@@ -1,5 +1,5 @@
 //! From "Uninstall" to "it is gone": what happens, the review and how it ended.
-use crate::look::{self, Mood, body, caption, card, color, icon, logo, message, quiet, strong, subtitle, tick_box, two_lines};
+use crate::look::{self, Mood, body, caption, card, color, icon, logo, message, Quiet as _, strong, subtitle, tick_box, two_lines};
 use crate::shell::Shell;
 use crate::state::*;
 use engine::review::Tick;
@@ -64,7 +64,7 @@ impl Shell {
             .id("crumb")
             .role(gpui::Role::Link)
             .aria_label(format!("Back to {from}"))
-            .text_color(quiet(cx))
+            .quietly(cx)
             .hover(|s| s.text_color(color(keys::TEXT_FILL_COLOR_PRIMARY_BRUSH, cx)))
             .on_click(move |_, _, cx| this.update(cx, |this, cx| this.go_back(cx)))
             .child(from);
@@ -106,7 +106,7 @@ impl Shell {
                 std::cmp::Ordering::Equal => ProgressRing::new("working").size(px(20.)).accessibility_label(head).into_any_element(),
                 std::cmp::Ordering::Greater => div().size(px(18.)).rounded_full().bg(color(keys::CONTROL_FILL_COLOR_DISABLED_BRUSH, cx)).border_1().border_color(color(keys::CONTROL_STROKE_COLOR_DEFAULT_BRUSH, cx)).into_any_element(),
             };
-            let text = two_lines(head, about, cx).when(i > at, |d| d.text_color(quiet(cx)));
+            let text = two_lines(head, about, cx).when(i > at, |d| d.quietly(cx));
             div().id(i).min_h(px(44.)).flex().items_center().gap(px(16.)).child(div().w(px(20.)).flex_none().flex().justify_center().child(sign)).child(text)
         };
         let saved = noted.map(|(files, entries)| {
@@ -157,7 +157,7 @@ impl Shell {
             .gap(px(20.))
             .child(subtitle(format!("Removing {}", words::count(of, "leftover")), cx))
             .child(ProgressBar::new("removed").w_full().range(0., of.max(1) as f64).value(done as f64).accessibility_label("Removing"))
-            .child(body(format!("{done} of {of}"), cx).text_color(quiet(cx)))
+            .child(body(format!("{done} of {of}"), cx).quietly(cx))
             .child(stop)
     }
 
@@ -165,7 +165,7 @@ impl Shell {
         let done = flow.queue.iter().filter(|q| matches!(q.turn, Turn::Done { .. } | Turn::Failed(_))).count();
         let row = |app: &Queued| {
             let (about, state) = match &app.turn {
-                Turn::Next => (String::new(), body("Next", cx).text_color(quiet(cx)).into_any_element()),
+                Turn::Next => (String::new(), body("Next", cx).quietly(cx).into_any_element()),
                 Turn::AtWork => {
                     let ring = ProgressRing::new("ring").size(px(16.)).accessibility_label("At work");
                     ("Follow the steps in its window".to_string(), div().flex().items_center().gap(px(8.)).child(ring).child(body("Uninstalling", cx)).into_any_element())
@@ -189,7 +189,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(div().mb(px(8.)).child(body(format!("{done} of {} done", flow.queue.len()), cx).text_color(quiet(cx))))
+            .child(div().mb(px(8.)).child(body(format!("{done} of {} done", flow.queue.len()), cx).quietly(cx)))
             .children(flow.queue.iter().map(row))
             .child(div().mt(px(12.)).flex().child(stop));
         self.scrolling("queue", list, window)
@@ -226,7 +226,7 @@ impl Shell {
             Stage::SomeStayed { gone, of, until } => {
                 let line = |s: &Stayed| {
                     let size = size_text(s.bytes);
-                    card(cx).id(s.name.clone()).min_h(px(60.)).px(px(16.)).flex().items_center().gap(px(16.)).child(two_lines(s.name.clone(), s.why.clone(), cx)).when(!size.is_empty(), |d| d.child(body(size, cx).text_color(quiet(cx))))
+                    card(cx).id(s.name.clone()).min_h(px(60.)).px(px(16.)).flex().items_center().gap(px(16.)).child(two_lines(s.name.clone(), s.why.clone(), cx)).when(!size.is_empty(), |d| d.child(body(size, cx).quietly(cx)))
                 };
                 let left = of.saturating_sub(*gone);
                 let head = div().child(strong(format!("{} still here", if left == 1 { "1 item is".into() } else { format!("{left} items are") }), cx)).child(caption("Nothing is broken. They can go when nothing uses them any more.", cx));
@@ -306,7 +306,7 @@ impl Shell {
             _ if flow.lefts.iter().any(|l| l.remains.is_installed) => format!("This is everything that belongs to {}. It is still installed.", flow.name),
             _ => format!("{} is uninstalled. {}", flow.name, left("It left")),
         };
-        let mut content = div().flex().flex_col().gap(px(24.)).child(body(intro, cx).text_color(quiet(cx)));
+        let mut content = div().flex().flex_col().gap(px(24.)).child(body(intro, cx).quietly(cx));
         if !several && !flow.is_older && flow.sections.iter().flat_map(|s| s.offered()).any(|l| l.sort == Sort::Settings) {
             content = content.child(self.keep_card(flow, cx));
         }
@@ -471,7 +471,7 @@ impl Shell {
             .child(tick_box(tick))
             .child(icon(sort_glyph(sort), 16.))
             .child(two_lines(sort.name(), group.about(kept), cx).ml(px(4.)))
-            .when(!size.is_empty(), |d| d.child(body(size, cx).text_color(quiet(cx))))
+            .when(!size.is_empty(), |d| d.child(body(size, cx).quietly(cx)))
             .child(chevron.on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 by_button(cx)
@@ -550,7 +550,7 @@ impl Shell {
             .children(tick)
             .child(icon(item_glyph(line), 16.))
             .child(two_lines(line.name.clone(), about, cx).ml(px(4.)))
-            .when(!size.is_empty(), |d| d.child(body(size, cx).flex_none().text_color(quiet(cx))))
+            .when(!size.is_empty(), |d| d.child(body(size, cx).flex_none().quietly(cx)))
             .child(why)
     }
 }

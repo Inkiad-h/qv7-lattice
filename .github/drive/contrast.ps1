@@ -33,7 +33,8 @@ try {
     Get-Process ocd-window | Stop-Process
     Start-Sleep 1
     Start-Process .\ocd-window.exe
-    if (-not (Find-It $W "^\d+ apps" 40)) { throw "the list did not come again" }
+    # With large text there is no room for the number of apps.
+    if (-not (Find-It $W "^7-Zip" 40)) { throw "the list did not come again" }
     Start-Sleep 1
     Snap "5-text-175"
 } catch {

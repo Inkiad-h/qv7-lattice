@@ -381,9 +381,10 @@ fn several_apps() {
         };
         planted.extend([plant(&shared.join(name)), plant(&own.join(name))]);
         run_program(&["taskkill", "/f", "/im", &format!("{name}.exe")]);
-        let is_inno = matches!(&app.installed.source, Source::Desktop { uninstall, .. } if uninstall.to_lowercase().contains("unins0"));
+        let of = |sign: &str| matches!(&app.installed.source, Source::Desktop { uninstall, .. } if uninstall.to_lowercase().contains(sign));
+        let words = if of("unins0") { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else if of("msiexec") { "/qn /norestart" } else { "/S" };
         println!("{name}");
-        match uninstall(&work, &quiet(app, if is_inno { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else { "/S" })) {
+        match uninstall(&work, &quiet(app, words)) {
             Ended::Left(left) => lefts.push(*left),
             other => println!("  {other:?}"),
         }

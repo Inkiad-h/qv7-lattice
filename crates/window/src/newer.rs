@@ -1,6 +1,6 @@
 //! The view "Updates": newer versions that winget knows, one after the other.
 use crate::jobs::Works;
-use crate::look::{self, body, caption, card, color, icon, logo, message, quiet, tick_box, two_lines};
+use crate::look::{self, body, caption, card, color, icon, logo, message, Quiet as _, tick_box, two_lines};
 use crate::shell::{Shell, Width};
 use crate::state::*;
 use engine::updates::{Ended, STOPPED, Step, Update, show_news};
@@ -208,7 +208,7 @@ impl Shell {
         });
         if shown.is_empty() {
             let content = if self.news.is_looking || (is_new && self.news.problem.is_none()) {
-                div().flex().flex_col().items_center().gap(px(16.)).child(ProgressRing::new("looking").accessibility_label("Looking for updates")).child(body("Looking for updates", cx).text_color(quiet(cx)))
+                div().flex().flex_col().items_center().gap(px(16.)).child(ProgressRing::new("looking").accessibility_label("Looking for updates")).child(body("Looking for updates", cx).quietly(cx))
             } else if self.news.known.shown(&self.apps.all).next().is_some() {
                 message(big(glyphs::FILTER, keys::TEXT_FILL_COLOR_SECONDARY_BRUSH, cx), "No update fits", "Look for something else, or choose other sources.", vec![], cx)
             } else if is_new {
@@ -235,7 +235,7 @@ impl Shell {
             .items_center()
             .gap(px(8.))
             .children(ring)
-            .child(body(about, cx).flex_1().min_w_0().truncate().text_color(quiet(cx)))
+            .child(body(about, cx).flex_1().min_w_0().truncate().quietly(cx))
             .when(!self.apps.is_choosing, |d| d.child(check).when(has_several, |d| d.child(every)));
         let foot = div().mt(px(12.)).flex().items_center().gap(px(8.)).child(caption("Store apps and games are updated by their own store.", cx)).children(self.left_out(cx));
         let is_narrow = Self::width(window) == Width::Narrow;
@@ -280,7 +280,7 @@ impl Shell {
             let stop = Button::new("stop").content("Stop").disabled(*step == Step::Installing).accessibility_label(format!("Do not update {}", app.name));
             return line
                 .child(ProgressRing::new("updating").size(px(16.)).accessibility_label(format!("Updating {}", app.name)))
-                .child(body(step_text(*step), cx).flex_none().text_color(quiet(cx)))
+                .child(body(step_text(*step), cx).flex_none().quietly(cx))
                 .child(stop.on_click(move |_, _, cx| this.update(cx, |this, cx| this.stop_update(&id, cx))))
                 .into_any_element();
         }

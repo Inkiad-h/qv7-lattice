@@ -232,6 +232,8 @@ fn refuse(request: Request) -> Reply {
 pub(crate) struct Seen {
     pub(crate) pc: Pc,
     at: Instant,
+    /// How long that took.
+    took: Duration,
     /// The app is still there, but was left out.
     is_pretended: bool,
 }
@@ -244,20 +246,27 @@ pub(crate) struct Look(Option<Seen>);
 /// Nothing older than this decides what may go.
 const FRESH: Duration = Duration::from_secs(20);
 
+impl Seen {
+    /// On a slow PC a look is old when it has just ended, so there it counts longer.
+    fn is_fresh(&self) -> bool {
+        self.at.elapsed() < FRESH.max(self.took * 5)
+    }
+}
+
 impl Look {
     /// `is_installed` means that the app could not be uninstalled. Then the PC is given
     /// as if it were gone.
     pub(crate) fn take(&mut self, known: &Known, is_installed: bool) -> Seen {
-        let kept = self.0.take().filter(|s| s.at.elapsed() < FRESH && s.is_pretended == is_installed && !s.pc.is_installed(&known.installed.app.id));
+        let kept = self.0.take().filter(|s| s.is_fresh() && s.is_pretended == is_installed && !s.pc.is_installed(&known.installed.app.id));
         kept.unwrap_or_else(|| {
             let (at, pc) = (Instant::now(), Pc::read());
-            Seen { at, pc: if is_installed { pc.without(&known.installed.app.id) } else { pc }, is_pretended: is_installed }
+            Seen { at, took: at.elapsed(), pc: if is_installed { pc.without(&known.installed.app.id) } else { pc }, is_pretended: is_installed }
         })
     }
 
     /// Whoever has just looked, with this app as if it were gone, need not do it twice.
     pub(crate) fn begin(&mut self, at: Instant, pc: Pc) {
-        self.0 = Some(Seen { at, pc, is_pretended: true });
+        self.0 = Some(Seen { at, took: at.elapsed(), pc, is_pretended: true });
     }
 
     /// Only for another app that comes right after this one.
