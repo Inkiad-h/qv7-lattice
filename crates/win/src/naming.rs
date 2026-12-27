@@ -90,7 +90,9 @@ pub fn names_of(app: &App) -> (Vec<String>, Vec<String>) {
                 plain.chars().count() >= 5 && !is_general(&plain) && app_letters.starts_with(&plain)
             };
             let fits = |name: &str| !is_general(name) && (app_letters.contains(&letters(name)) || begins(name));
-            if !fits(&product) && !same_name(&stem, &app.name) {
+            // `foo4.exe` in the folder of "Foo Studio 4" is its program.
+            let is_main = begins(stem.trim_end_matches(|c: char| c.is_ascii_digit())) && !makers.iter().any(|m| same_name(m, &stem));
+            if !fits(&product) && !same_name(&stem, &app.name) && !is_main {
                 continue;
             }
             add(&mut makers, &company);
