@@ -461,7 +461,7 @@ impl Shell {
             does.push(div().id("along").child(two_lines("Came along with it", join(more.came_along.iter().map(one)), cx)).into_any_element());
         }
         let does = (!does.is_empty()).then(|| {
-            let list = div().flex().flex_col().gap(px(8.)).child(strong("What it does on this PC", cx)).children(does);
+            let list = div().flex().flex_col().gap(px(8.)).child(look::section("What it does on this PC", cx)).children(does);
             div().flex().flex_col().gap(px(12.)).child(divider(cx)).child(list)
         });
         let knows = more.is_well_known.then(|| {

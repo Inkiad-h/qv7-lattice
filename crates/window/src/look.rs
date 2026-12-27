@@ -60,12 +60,28 @@ pub fn say(text: impl Into<SharedString>) -> Text {
     Text::new(ElementId::Name(text.clone()), text)
 }
 
+/// `Entries in Windows` in the middle of a sentence.
+pub fn inside(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
+}
+
 fn said(ramp: TypeRamp, text: impl Into<SharedString>, cx: &App) -> Div {
     font(div(), ramp, cx).child(say(text))
 }
 
-pub fn title(text: impl Into<SharedString>, cx: &App) -> Div {
-    said(TypeRamp::Title, text, cx)
+/// A text that a screen reader can jump to.
+fn heading(element: Div, level: usize, text: SharedString) -> gpui::Stateful<Div> {
+    element.id(ElementId::Name(format!("heading {text}").into())).role(gpui::Role::Heading).aria_level(level).aria_label(text.clone()).child(text)
+}
+
+pub fn title(text: impl Into<SharedString>, cx: &App) -> gpui::Stateful<Div> {
+    heading(font(div(), TypeRamp::Title, cx), 1, text.into())
+}
+
+/// The title of a part of a page.
+pub fn section(text: impl Into<SharedString>, cx: &App) -> gpui::Stateful<Div> {
+    heading(font(div(), TypeRamp::BodyStrong, cx), 2, text.into())
 }
 
 pub fn subtitle(text: impl Into<SharedString>, cx: &App) -> Div {

@@ -69,7 +69,7 @@ impl Shell {
             .on_click(move |_, _, cx| this.update(cx, |this, cx| this.go_back(cx)))
             .child(from);
         let line = look::font(div(), TypeRamp::Title, cx).flex().items_center().gap(px(12.));
-        let line = line.child(back).child(icon(glyphs::CHEVRON_RIGHT, 14.).foreground(sign_color(Mood::Plain, cx))).child(look::say(name));
+        let line = line.child(back).child(icon(glyphs::CHEVRON_RIGHT, 14.).foreground(sign_color(Mood::Plain, cx))).child(look::title(name, cx));
         div().flex_none().px(px(Self::edge(window))).pt(px(24.)).pb(px(12.)).child(line).children(self.notice_bar(cx))
     }
 
@@ -456,7 +456,7 @@ impl Shell {
             })
         };
         let by_button = open.clone();
-        let chevron = look::plain_icon_button("open", if is_open { glyphs::CHEVRON_UP } else { glyphs::CHEVRON_DOWN }, format!("{} {}", if is_open { "Hide" } else { "Show" }, sort.name().to_lowercase()));
+        let chevron = look::plain_icon_button("open", if is_open { glyphs::CHEVRON_UP } else { glyphs::CHEVRON_DOWN }, format!("{} {}", if is_open { "Hide" } else { "Show" }, look::inside(sort.name())));
         let size = size_text(group.bytes());
         let head = div()
             .id("head")
@@ -576,6 +576,6 @@ fn heading(mood: Mood, name: &'static str, about: String, total: String, cx: &Ap
         .items_center()
         .gap(px(12.))
         .child(icon(glyph, 16.).foreground(tint))
-        .child(div().flex_1().min_w_0().child(strong(name, cx)).child(caption(about, cx)))
+        .child(div().flex_1().min_w_0().child(look::section(name, cx)).child(caption(about, cx)))
         .child(caption(total, cx).flex_none())
 }

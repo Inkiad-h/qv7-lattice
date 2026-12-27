@@ -1,5 +1,5 @@
 //! Leftovers, History, Settings and the first page.
-use crate::look::{self, body, caption, card, icon, logo, message, Quiet as _, strong, title, two_lines};
+use crate::look::{self, body, caption, card, icon, logo, message, Quiet as _, title, two_lines};
 use crate::shell::Shell;
 use crate::state::*;
 use engine::{Day, when, words};
@@ -19,7 +19,7 @@ fn setting(glyph: Glyph, name: &'static str, about: &'static str, control: impl 
 }
 
 fn part(name: &'static str, cards: Vec<AnyElement>, cx: &App) -> Div {
-    div().flex().flex_col().gap(px(4.)).child(div().mb(px(4.)).child(strong(name, cx))).children(cards)
+    div().flex().flex_col().gap(px(4.)).child(div().mb(px(4.)).child(look::section(name, cx))).children(cards)
 }
 
 impl Shell {

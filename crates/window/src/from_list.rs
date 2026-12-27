@@ -203,11 +203,11 @@ impl Shell {
         let mut content = div().flex().flex_col().gap(px(16.)).child(intro);
         if !list.easy.is_empty() {
             let rows: Vec<AnyElement> = list.easy.iter().zip(&plan.doing).enumerate().map(|(i, (app, doing))| self.planned_row(i, app, doing, plan.is_at_work, is_narrow, cx)).collect();
-            content = content.child(div().flex().flex_col().gap(px(4.)).child(div().mb(px(4.)).child(strong("OCD can install these", cx))).children(rows));
+            content = content.child(div().flex().flex_col().gap(px(4.)).child(div().mb(px(4.)).child(look::section("OCD can install these", cx))).children(rows));
         }
         if !list.yourself.is_empty() {
             let cards: Vec<AnyElement> = list.yourself.iter().enumerate().map(|(i, app)| self.planned_card(i, app, cx)).collect();
-            content = content.child(div().flex().flex_col().gap(px(4.)).child(div().mb(px(4.)).child(strong("Get these yourself", cx))).children(cards));
+            content = content.child(div().flex().flex_col().gap(px(4.)).child(div().mb(px(4.)).child(look::section("Get these yourself", cx))).children(cards));
         }
         let page = div().flex_1().min_h_0().w_full().flex().flex_col().child(self.scrolling("from-list", content, window));
         page.child(self.plan_foot(plan, window, cx)).into_any_element()
